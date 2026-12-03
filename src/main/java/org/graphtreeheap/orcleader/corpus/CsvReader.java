@@ -1,0 +1,325 @@
+package org.graphtreeheap.orcleader.corpus;
+
+import org.graphtreeheap.orcleader.table.Column;
+import org.graphtreeheap.orcleader.table.ColumnType;
+import org.graphtreeheap.orcleader.table.Table;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Reads delimited text (CSV, TPC-H {@code .tbl}, TPC-DS {@code .dat}) into a
+ * sampled {@link Table}.
+ *
+ * <p>Two passes are made over the same contiguous windows. The first infers a
+ * type per column; the second fills primitive arrays. Types are inferred only
+ * from the sample, which is exactly the data the matrix measures, so the
+ * inference can never disagree with the writer.
+ *
+ * <p>The parser understands double-quoted fields and doubled quotes inside
+ * them. It does not support embedded line breaks in quoted fields; TPC and NYC
+ * Taxi data do not contain them.
+ */
+public final class CsvReader {
+
+    private static final int READ_BUFFER = 64 * 1024;
+    private static final Pattern INTEGER = Pattern.compile("[+-]?\\d+");
+    private static final Pattern DECIMAL = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
+
+    private CsvReader() {
+    }
+
+    public static Table read(Path path, CsvOptions options, SampleSpec sample) throws IOException {
+        Objects.requireNonNull(path, "path");
+        long length = Files.size(path);
+        if (length == 0) {
+            throw new IOException("empty file: " + path);
+        }
+        // Very small files do not benefit from windows and byte-range windows
+        // would overlap them; fall back to a single window.
+        int windows = Math.min(sample.windows(), Math.max(1, (int) (length / 4096)));
+
+        List<String> header = options.header() ? readHeader(path, options) : List.of();
+
+        List<Kind> kinds = new ArrayList<>();
+        long[] rowCount = {0};
+        scan(path, options, sample, windows, (fields, ignored) -> {
+            while (kinds.size() < fields.size()) {
+                kinds.add(null);
+            }
+            for (int i = 0; i < fields.size(); i++) {
+                String token = fields.get(i);
+                if (isNull(token, options)) {
+                    continue;
+                }
+                kinds.set(i, merge(kinds.get(i), classify(token)));
+            }
+            rowCount[0]++;
+        });
+
+        if (rowCount[0] == 0) {
+            throw new IOException("no data rows found in " + path);
+        }
+        int rows = Math.toIntExact(rowCount[0]);
+        int columnCount = kinds.size();
+
+        List<String> names = new ArrayList<>(columnCount);
+        for (int i = 0; i < columnCount; i++) {
+            String name = i < header.size() ? header.get(i) : "c" + i;
+            names.add(uniqueName(names, name));
+        }
+
+        return buildColumns(path, options, sample, windows, rows, names, kinds);
+    }
+
+    private static Table buildColumns(Path path, CsvOptions options, SampleSpec sample, int windows,
+                                      int rows, List<String> names, List<Kind> kinds) throws IOException {
+        int columnCount = kinds.size();
+        int[][] ints = new int[columnCount][];
+        long[][] longs = new long[columnCount][];
+        double[][] doubles = new double[columnCount][];
+        boolean[][] booleans = new boolean[columnCount][];
+        byte[][][] binaries = new byte[columnCount][][];
+        BitSet[] nulls = new BitSet[columnCount];
+        for (int i = 0; i < columnCount; i++) {
+            nulls[i] = new BitSet(rows);
+            Kind kind = kinds.get(i) == null ? Kind.STRING : kinds.get(i);
+            switch (kind) {
+                case BOOLEAN -> booleans[i] = new boolean[rows];
+                case INT32 -> ints[i] = new int[rows];
+                case INT64 -> longs[i] = new long[rows];
+                case DOUBLE -> doubles[i] = new double[rows];
+                case STRING -> binaries[i] = new byte[rows][];
+            }
+        }
+
+        int[] row = {0};
+        scan(path, options, sample, windows, (fields, ignored) -> {
+            int r = row[0]++;
+            if (r >= rows) {
+                throw new IOException("file changed between passes: " + path);
+            }
+            for (int i = 0; i < columnCount; i++) {
+                String token = i < fields.size() ? fields.get(i) : null;
+                if (isNull(token, options)) {
+                    nulls[i].set(r);
+                    continue;
+                }
+                Kind kind = kinds.get(i) == null ? Kind.STRING : kinds.get(i);
+                try {
+                    switch (kind) {
+                        case BOOLEAN -> booleans[i][r] = Boolean.parseBoolean(token);
+                        case INT32 -> ints[i][r] = Integer.parseInt(token);
+                        case INT64 -> longs[i][r] = Long.parseLong(token);
+                        case DOUBLE -> doubles[i][r] = Double.parseDouble(token);
+                        case STRING -> binaries[i][r] = token.getBytes(StandardCharsets.UTF_8);
+                    }
+                } catch (NumberFormatException e) {
+                    throw new IOException("column " + names.get(i) + " value '" + token
+                            + "' is not a " + kind, e);
+                }
+            }
+        });
+
+        if (row[0] != rows) {
+            throw new IOException("file changed between passes: expected " + rows + " rows, got " + row[0]);
+        }
+
+        List<Column> columns = new ArrayList<>(columnCount);
+        for (int i = 0; i < columnCount; i++) {
+            Kind kind = kinds.get(i) == null ? Kind.STRING : kinds.get(i);
+            Column column = switch (kind) {
+                case BOOLEAN -> Column.booleans(names.get(i), ColumnType.booleanType(), booleans[i], nulls[i]);
+                case INT32 -> Column.ints(names.get(i), ColumnType.int32(), ints[i], nulls[i]);
+                case INT64 -> Column.longs(names.get(i), ColumnType.int64(), longs[i], nulls[i]);
+                case DOUBLE -> Column.doubles(names.get(i), ColumnType.doubleType(), doubles[i], nulls[i]);
+                case STRING -> Column.binaries(names.get(i), ColumnType.string(), binaries[i], nulls[i]);
+            };
+            columns.add(column);
+        }
+        return Table.of(columns);
+    }
+
+    private static List<String> readHeader(Path path, CsvOptions options) throws IOException {
+        try (InputStream in = Files.newInputStream(path);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line = reader.readLine();
+            if (line == null) {
+                return List.of();
+            }
+            return split(stripCarriageReturn(line), options);
+        }
+    }
+
+    /**
+     * Streams the sampled rows. Each window is read independently from a byte
+     * offset; the first (possibly partial) line of a window is dropped, and the
+     * final line of every window except the last is dropped because the byte
+     * limit may have cut it in half. This keeps windows contiguous without ever
+     * mixing rows from different regions.
+     */
+    private static void scan(Path path, CsvOptions options, SampleSpec sample, int windows,
+                             RowConsumer consumer) throws IOException {
+        long length = Files.size(path);
+        for (int w = 0; w < windows; w++) {
+            int quota = sample.rowsPerWindow(w, windows);
+            if (quota <= 0) {
+                continue;
+            }
+            long start = length * w / windows;
+            long end = length * (w + 1L) / windows;
+            boolean lastWindow = w == windows - 1;
+            try (InputStream raw = Files.newInputStream(path)) {
+                raw.skipNBytes(start);
+                LimitedInputStream limited = new LimitedInputStream(raw, end - start);
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(limited, StandardCharsets.UTF_8), READ_BUFFER);
+                if (start > 0) {
+                    reader.readLine();
+                }
+                if (w == 0 && options.header()) {
+                    reader.readLine();
+                }
+
+                int taken = 0;
+                String line;
+                String pending = null;
+                while (taken < quota && (line = reader.readLine()) != null) {
+                    if (pending != null) {
+                        accept(pending, options, consumer);
+                        taken++;
+                        if (taken >= quota) {
+                            pending = null;
+                            break;
+                        }
+                    }
+                    pending = line;
+                }
+                if (pending != null && (lastWindow || !limited.limitReached())) {
+                    accept(pending, options, consumer);
+                }
+            }
+        }
+    }
+
+    private static void accept(String rawLine, CsvOptions options, RowConsumer consumer) throws IOException {
+        String line = stripCarriageReturn(rawLine);
+        if (line.isEmpty()) {
+            return;
+        }
+        consumer.accept(split(line, options), 0);
+    }
+
+    private static List<String> split(String line, CsvOptions options) {
+        List<String> fields = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        char delimiter = options.delimiter();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quoted) {
+                if (c == '"') {
+                    if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                        field.append('"');
+                        i++;
+                    } else {
+                        quoted = false;
+                    }
+                } else {
+                    field.append(c);
+                }
+            } else if (c == '"' && field.length() == 0) {
+                quoted = true;
+            } else if (c == delimiter) {
+                fields.add(field.toString());
+                field.setLength(0);
+            } else {
+                field.append(c);
+            }
+        }
+        fields.add(field.toString());
+        if (options.dropTrailingDelimiter() && line.endsWith(String.valueOf(delimiter)) && !fields.isEmpty()) {
+            fields.remove(fields.size() - 1);
+        }
+        return fields;
+    }
+
+    private static String stripCarriageReturn(String line) {
+        return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+    }
+
+    private static boolean isNull(String token, CsvOptions options) {
+        return token == null || (options.emptyAsNull() && token.isEmpty());
+    }
+
+    private static Kind classify(String token) {
+        String lower = token.toLowerCase(Locale.ROOT);
+        if (lower.equals("true") || lower.equals("false")) {
+            return Kind.BOOLEAN;
+        }
+        if (INTEGER.matcher(token).matches()) {
+            try {
+                long value = Long.parseLong(token);
+                return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE ? Kind.INT32 : Kind.INT64;
+            } catch (NumberFormatException e) {
+                // Fits no machine integer; keep it as text rather than losing digits in a double.
+                return Kind.STRING;
+            }
+        }
+        if (DECIMAL.matcher(token).matches()) {
+            return Kind.DOUBLE;
+        }
+        return Kind.STRING;
+    }
+
+    private static Kind merge(Kind current, Kind next) {
+        if (current == null || current == next) {
+            return next;
+        }
+        if (current == Kind.STRING || next == Kind.STRING) {
+            return Kind.STRING;
+        }
+        if (current == Kind.BOOLEAN || next == Kind.BOOLEAN) {
+            return Kind.STRING;
+        }
+        if (current == Kind.DOUBLE || next == Kind.DOUBLE) {
+            return Kind.DOUBLE;
+        }
+        return Kind.INT64;
+    }
+
+    private static String uniqueName(List<String> existing, String candidate) {
+        String base = candidate.isEmpty() ? "c" + existing.size() : candidate;
+        Set<String> seen = new HashSet<>(existing);
+        if (!seen.contains(base)) {
+            return base;
+        }
+        int suffix = 2;
+        while (seen.contains(base + "_" + suffix)) {
+            suffix++;
+        }
+        return base + "_" + suffix;
+    }
+
+    private enum Kind {
+        BOOLEAN, INT32, INT64, DOUBLE, STRING
+    }
+
+    @FunctionalInterface
+    private interface RowConsumer {
+        void accept(List<String> fields, long lineNumber) throws IOException;
+    }
+}

@@ -1,0 +1,258 @@
+package org.graphtreeheap.orcleader.corpus;
+
+import org.apache.hadoop.conf.Configuration;
+import org.apache.parquet.column.page.PageReadStore;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
+import org.apache.parquet.hadoop.util.HadoopInputFile;
+import org.apache.parquet.io.ColumnIOFactory;
+import org.apache.parquet.io.MessageColumnIO;
+import org.apache.parquet.io.RecordReader;
+import org.apache.parquet.schema.GroupType;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType;
+import org.apache.parquet.schema.Type;
+import org.graphtreeheap.orcleader.table.Column;
+import org.graphtreeheap.orcleader.table.ColumnType;
+import org.graphtreeheap.orcleader.table.Table;
+
+import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.logging.Logger;
+
+/**
+ * Samples a Parquet file by reading complete row groups spread across the file
+ * and taking a bounded number of rows from each. Reading row groups (rather than
+ * skipping to random rows) keeps every sample contiguous, so dictionary and
+ * delta statistics are not artifacts of random access.
+ */
+public final class ParquetTableReader {
+
+    private static final Logger LOG = Logger.getLogger(ParquetTableReader.class.getName());
+
+    private ParquetTableReader() {
+    }
+
+    public static Table read(Path path, SampleSpec sample, List<String> selectedColumns) throws IOException {
+        Objects.requireNonNull(path, "path");
+        Configuration conf = new Configuration();
+        org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
+        try (ParquetFileReader file = ParquetFileReader.open(HadoopInputFile.fromPath(hadoopPath, conf))) {
+            MessageType schema = file.getFooter().getFileMetaData().getSchema();
+            List<Field> fields = selectFields(schema, selectedColumns);
+            if (fields.isEmpty()) {
+                throw new IOException("no readable flat columns in " + path);
+            }
+
+            int maxRows = sample.maxRows();
+            List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
+            for (Field field : fields) {
+                buffers.add(new ColumnBuffer(field, maxRows));
+            }
+
+            List<BlockMetaData> rowGroups = file.getRowGroups();
+            Set<Integer> chosen = chooseGroups(rowGroups.size(), sample.windows());
+            MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(schema);
+
+            int sampled = 0;
+            int currentGroup = 0;
+            int window = 0;
+            for (int groupIndex : chosen) {
+                while (currentGroup < groupIndex) {
+                    file.skipNextRowGroup();
+                    currentGroup++;
+                }
+                PageReadStore pages = file.readNextRowGroup();
+                currentGroup++;
+                if (pages == null) {
+                    break;
+                }
+                RecordReader<Group> rows = columnIO.getRecordReader(pages, new GroupRecordConverter(schema));
+                long groupRows = pages.getRowCount();
+                int quota = sample.rowsPerWindow(window, chosen.size());
+                int take = (int) Math.min(quota, groupRows);
+                for (int r = 0; r < take; r++) {
+                    Group group = rows.read();
+                    if (group == null) {
+                        break;
+                    }
+                    for (ColumnBuffer buffer : buffers) {
+                        buffer.set(sampled, group);
+                    }
+                    sampled++;
+                }
+                window++;
+            }
+
+            List<Column> columns = new ArrayList<>(buffers.size());
+            for (ColumnBuffer buffer : buffers) {
+                columns.add(buffer.toColumn(sampled));
+            }
+            return Table.of(columns, file.getFooter().getBlocks().stream().mapToLong(BlockMetaData::getRowCount).sum());
+        }
+    }
+
+    private static List<Field> selectFields(MessageType schema, List<String> selectedColumns) {
+        Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
+                ? null : new LinkedHashSet<>(selectedColumns);
+        List<Field> fields = new ArrayList<>();
+        for (int i = 0; i < schema.getFieldCount(); i++) {
+            Type type = schema.getType(i);
+            if (!type.isPrimitive()) {
+                LOG.warning("skipping nested column '" + type.getName() + "' (not supported by the M0 harness)");
+                continue;
+            }
+            if (type.getRepetition() == Type.Repetition.REPEATED) {
+                LOG.warning("skipping repeated column '" + type.getName() + "' (not supported by the M0 harness)");
+                continue;
+            }
+            if (wanted != null && !wanted.contains(type.getName())) {
+                continue;
+            }
+            PrimitiveType primitive = type.asPrimitiveType();
+            ColumnType columnType = mapType(primitive);
+            if (columnType == null) {
+                LOG.warning("skipping column '" + type.getName() + "' of unsupported type " + primitive);
+                continue;
+            }
+            fields.add(new Field(i, type.getName(), primitive, columnType));
+        }
+        return fields;
+    }
+
+    static ColumnType mapType(PrimitiveType primitive) {
+        LogicalTypeAnnotation logical = primitive.getLogicalTypeAnnotation();
+        return switch (primitive.getPrimitiveTypeName()) {
+            case BOOLEAN -> ColumnType.booleanType();
+            case INT32 -> {
+                if (logical instanceof LogicalTypeAnnotation.DateLogicalTypeAnnotation) {
+                    yield ColumnType.date();
+                }
+                if (logical instanceof LogicalTypeAnnotation.DecimalLogicalTypeAnnotation decimal) {
+                    yield ColumnType.decimal(decimal.getPrecision(), decimal.getScale());
+                }
+                yield ColumnType.int32();
+            }
+            case INT64 -> {
+                if (logical instanceof LogicalTypeAnnotation.TimestampLogicalTypeAnnotation timestamp) {
+                    yield switch (timestamp.getUnit()) {
+                        case MILLIS -> ColumnType.timestampMillis();
+                        case MICROS -> ColumnType.timestampMicros();
+                        case NANOS -> null;
+                    };
+                }
+                if (logical instanceof LogicalTypeAnnotation.DecimalLogicalTypeAnnotation decimal) {
+                    yield ColumnType.decimal(decimal.getPrecision(), decimal.getScale());
+                }
+                yield ColumnType.int64();
+            }
+            case FLOAT -> ColumnType.floatType();
+            case DOUBLE -> ColumnType.doubleType();
+            case BINARY, FIXED_LEN_BYTE_ARRAY -> {
+                if (logical instanceof LogicalTypeAnnotation.DecimalLogicalTypeAnnotation decimal) {
+                    yield ColumnType.decimal(decimal.getPrecision(), decimal.getScale());
+                }
+                if (logical instanceof LogicalTypeAnnotation.StringLogicalTypeAnnotation
+                        || logical instanceof LogicalTypeAnnotation.EnumLogicalTypeAnnotation
+                        || logical instanceof LogicalTypeAnnotation.JsonLogicalTypeAnnotation
+                        || logical instanceof LogicalTypeAnnotation.BsonLogicalTypeAnnotation) {
+                    yield ColumnType.string();
+                }
+                yield ColumnType.binary();
+            }
+            case INT96 -> null;
+        };
+    }
+
+    private static Set<Integer> chooseGroups(int groupCount, int windows) {
+        if (groupCount == 0) {
+            throw new IllegalStateException("Parquet file has no row groups");
+        }
+        int effective = Math.min(windows, groupCount);
+        Set<Integer> chosen = new LinkedHashSet<>();
+        for (int w = 0; w < effective; w++) {
+            chosen.add((int) ((long) w * groupCount / effective));
+        }
+        return chosen;
+    }
+
+    private record Field(int index, String name, PrimitiveType primitive, ColumnType type) {
+    }
+
+    private static final class ColumnBuffer {
+
+        private final Field field;
+        private final BitSet nulls;
+        private final Object values;
+
+        private ColumnBuffer(Field field, int maxRows) {
+            this.field = field;
+            this.nulls = new BitSet(maxRows);
+            this.values = switch (field.type().kind()) {
+                case BOOLEAN -> new boolean[maxRows];
+                case INT32, DATE -> new int[maxRows];
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> new long[maxRows];
+                case FLOAT -> new float[maxRows];
+                case DOUBLE -> new double[maxRows];
+                case STRING, BINARY, DECIMAL -> new byte[maxRows][];
+            };
+        }
+
+        private void set(int row, Group group) {
+            int index = field.index();
+            if (group.getFieldRepetitionCount(index) == 0) {
+                nulls.set(row);
+                return;
+            }
+            switch (field.type().kind()) {
+                case BOOLEAN -> ((boolean[]) values)[row] = group.getBoolean(index, 0);
+                case INT32, DATE -> ((int[]) values)[row] = group.getInteger(index, 0);
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> ((long[]) values)[row] = group.getLong(index, 0);
+                case FLOAT -> ((float[]) values)[row] = group.getFloat(index, 0);
+                case DOUBLE -> ((double[]) values)[row] = group.getDouble(index, 0);
+                case STRING, BINARY -> ((byte[][]) values)[row] = group.getBinary(index, 0).getBytes();
+                case DECIMAL -> ((byte[][]) values)[row] = decimalBytes(group, index);
+            }
+        }
+
+        private byte[] decimalBytes(Group group, int index) {
+            return switch (field.primitive().getPrimitiveTypeName()) {
+                case INT32 -> BigInteger.valueOf(group.getInteger(index, 0)).toByteArray();
+                case INT64 -> BigInteger.valueOf(group.getLong(index, 0)).toByteArray();
+                default -> group.getBinary(index, 0).getBytes();
+            };
+        }
+
+        private Column toColumn(int rows) {
+            BitSet trimmedNulls = new BitSet(rows);
+            trimmedNulls.or(nulls);
+            if (trimmedNulls.length() > rows) {
+                trimmedNulls.clear(rows, trimmedNulls.length());
+            }
+            return switch (field.type().kind()) {
+                case BOOLEAN -> Column.booleans(field.name(), field.type(),
+                        java.util.Arrays.copyOf((boolean[]) values, rows), trimmedNulls);
+                case INT32, DATE -> Column.ints(field.name(), field.type(),
+                        java.util.Arrays.copyOf((int[]) values, rows), trimmedNulls);
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> Column.longs(field.name(), field.type(),
+                        java.util.Arrays.copyOf((long[]) values, rows), trimmedNulls);
+                case FLOAT -> Column.floats(field.name(), field.type(),
+                        java.util.Arrays.copyOf((float[]) values, rows), trimmedNulls);
+                case DOUBLE -> Column.doubles(field.name(), field.type(),
+                        java.util.Arrays.copyOf((double[]) values, rows), trimmedNulls);
+                case STRING, BINARY, DECIMAL -> Column.binaries(field.name(), field.type(),
+                        java.util.Arrays.copyOf((byte[][]) values, rows), trimmedNulls);
+            };
+        }
+    }
+}

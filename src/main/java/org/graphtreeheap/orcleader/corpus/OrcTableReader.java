@@ -1,0 +1,212 @@
+package org.graphtreeheap.orcleader.corpus;
+
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hive.ql.exec.vector.BytesColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.ColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.DecimalColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.DoubleColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.LongColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.TimestampColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
+import org.apache.orc.OrcFile;
+import org.apache.orc.Reader;
+import org.apache.orc.RecordReader;
+import org.apache.orc.TypeDescription;
+import org.graphtreeheap.orcleader.table.Column;
+import org.graphtreeheap.orcleader.table.ColumnType;
+import org.graphtreeheap.orcleader.table.Table;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.logging.Logger;
+
+/**
+ * Samples an ORC file by seeking to row offsets spread across the file and
+ * reading contiguous batches from each offset.
+ */
+public final class OrcTableReader {
+
+    private static final Logger LOG = Logger.getLogger(OrcTableReader.class.getName());
+
+    private OrcTableReader() {
+    }
+
+    public static Table read(Path path, SampleSpec sample, List<String> selectedColumns) throws IOException {
+        Objects.requireNonNull(path, "path");
+        Configuration conf = new Configuration();
+        org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
+        Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf));
+        TypeDescription schema = reader.getSchema();
+        List<TypeDescription> children = schema.getChildren();
+        if (children == null || children.isEmpty()) {
+            throw new IOException("ORC file has no columns: " + path);
+        }
+
+        Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
+                ? null : new LinkedHashSet<>(selectedColumns);
+        List<Field> fields = new ArrayList<>();
+        List<String> fieldNames = schema.getFieldNames();
+        for (int i = 0; i < children.size(); i++) {
+            TypeDescription field = children.get(i);
+            String name = fieldNames.get(i);
+            if (wanted != null && !wanted.contains(name)) {
+                continue;
+            }
+            ColumnType type = mapType(field);
+            if (type == null) {
+                LOG.warning("skipping ORC column '" + name
+                        + "' of unsupported type " + field.getCategory());
+                continue;
+            }
+            fields.add(new Field(i, name, type));
+        }
+        if (fields.isEmpty()) {
+            throw new IOException("no readable flat columns in " + path);
+        }
+
+        long totalRows = reader.getNumberOfRows();
+        if (totalRows == 0) {
+            throw new IOException("ORC file has no rows: " + path);
+        }
+        int windows = (int) Math.min(sample.windows(), Math.max(1, totalRows));
+        List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
+        for (Field field : fields) {
+            buffers.add(new ColumnBuffer(field, sample.maxRows()));
+        }
+
+        int sampled = 0;
+        try (RecordReader rows = reader.rows()) {
+            for (int w = 0; w < windows; w++) {
+                long start = totalRows * w / windows;
+                int quota = sample.rowsPerWindow(w, windows);
+                if (quota == 0) {
+                    continue;
+                }
+                rows.seekToRow(start);
+                VectorizedRowBatch batch = schema.createRowBatch();
+                int taken = 0;
+                while (taken < quota && rows.nextBatch(batch)) {
+                    int rowCount = Math.min(batch.size, quota - taken);
+                    for (int r = 0; r < rowCount; r++) {
+                        for (ColumnBuffer buffer : buffers) {
+                            buffer.set(sampled, batch);
+                        }
+                        sampled++;
+                    }
+                    taken += rowCount;
+                }
+            }
+        }
+
+        List<Column> columns = new ArrayList<>(buffers.size());
+        for (ColumnBuffer buffer : buffers) {
+            columns.add(buffer.toColumn(sampled));
+        }
+        return Table.of(columns, totalRows);
+    }
+
+    static ColumnType mapType(TypeDescription type) {
+        return switch (type.getCategory()) {
+            case BOOLEAN -> ColumnType.booleanType();
+            case BYTE, SHORT, INT -> ColumnType.int32();
+            case LONG -> ColumnType.int64();
+            case DATE -> ColumnType.date();
+            case TIMESTAMP, TIMESTAMP_INSTANT -> ColumnType.timestampMillis();
+            case FLOAT -> ColumnType.floatType();
+            case DOUBLE -> ColumnType.doubleType();
+            case STRING, VARCHAR, CHAR -> ColumnType.string();
+            case BINARY -> ColumnType.binary();
+            case DECIMAL -> ColumnType.decimal(type.getPrecision(), type.getScale());
+            default -> null;
+        };
+    }
+
+    private record Field(int index, String name, ColumnType type) {
+    }
+
+    private static final class ColumnBuffer {
+
+        private final Field field;
+        private final BitSet nulls;
+        private final Object values;
+
+        private ColumnBuffer(Field field, int maxRows) {
+            this.field = field;
+            this.nulls = new BitSet(maxRows);
+            this.values = switch (field.type().kind()) {
+                case BOOLEAN -> new boolean[maxRows];
+                case INT32, DATE -> new int[maxRows];
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> new long[maxRows];
+                case FLOAT -> new float[maxRows];
+                case DOUBLE -> new double[maxRows];
+                case STRING, BINARY, DECIMAL -> new byte[maxRows][];
+            };
+        }
+
+        private void set(int row, VectorizedRowBatch batch) {
+            ColumnVector vector = batch.cols[field.index()];
+            if (vector.isNull[row]) {
+                nulls.set(row);
+                return;
+            }
+            switch (field.type().kind()) {
+                case BOOLEAN -> ((boolean[]) values)[row] = ((LongColumnVector) vector).vector[row] != 0;
+                case INT32, DATE -> ((int[]) values)[row] = (int) ((LongColumnVector) vector).vector[row];
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> {
+                    if (vector instanceof TimestampColumnVector timestamps) {
+                        ((long[]) values)[row] = timestamps.time[row];
+                    } else {
+                        ((long[]) values)[row] = ((LongColumnVector) vector).vector[row];
+                    }
+                }
+                case FLOAT -> ((float[]) values)[row] = (float) ((DoubleColumnVector) vector).vector[row];
+                case DOUBLE -> ((double[]) values)[row] = ((DoubleColumnVector) vector).vector[row];
+                case STRING, BINARY -> ((byte[][]) values)[row] = bytes((BytesColumnVector) vector, row);
+                case DECIMAL -> ((byte[][]) values)[row] = decimalBytes((DecimalColumnVector) vector, row);
+            }
+        }
+
+        private static byte[] bytes(BytesColumnVector vector, int row) {
+            byte[] result = new byte[vector.length[row]];
+            System.arraycopy(vector.vector[row], vector.start[row], result, 0, vector.length[row]);
+            return result;
+        }
+
+        private static byte[] decimalBytes(DecimalColumnVector vector, int row) {
+            // HiveDecimal normalizes trailing zeros, so a DECIMAL(18,4) value of
+            // 47.5310 may come back with scale 3. Restore the declared scale so
+            // the unscaled bytes match the column's logical representation.
+            return vector.vector[row].getHiveDecimal().bigDecimalValue()
+                    .setScale(vector.scale, java.math.RoundingMode.UNNECESSARY)
+                    .unscaledValue().toByteArray();
+        }
+
+        private Column toColumn(int rows) {
+            BitSet trimmedNulls = new BitSet(rows);
+            trimmedNulls.or(nulls);
+            if (trimmedNulls.length() > rows) {
+                trimmedNulls.clear(rows, trimmedNulls.length());
+            }
+            return switch (field.type().kind()) {
+                case BOOLEAN -> Column.booleans(field.name(), field.type(),
+                        java.util.Arrays.copyOf((boolean[]) values, rows), trimmedNulls);
+                case INT32, DATE -> Column.ints(field.name(), field.type(),
+                        java.util.Arrays.copyOf((int[]) values, rows), trimmedNulls);
+                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> Column.longs(field.name(), field.type(),
+                        java.util.Arrays.copyOf((long[]) values, rows), trimmedNulls);
+                case FLOAT -> Column.floats(field.name(), field.type(),
+                        java.util.Arrays.copyOf((float[]) values, rows), trimmedNulls);
+                case DOUBLE -> Column.doubles(field.name(), field.type(),
+                        java.util.Arrays.copyOf((double[]) values, rows), trimmedNulls);
+                case STRING, BINARY, DECIMAL -> Column.binaries(field.name(), field.type(),
+                        java.util.Arrays.copyOf((byte[][]) values, rows), trimmedNulls);
+            };
+        }
+    }
+}

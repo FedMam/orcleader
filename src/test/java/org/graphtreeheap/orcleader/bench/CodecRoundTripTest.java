@@ -117,6 +117,72 @@ class CodecRoundTripTest {
     }
 
     @Test
+    void orcReadsAcrossMultipleBatchesAndWindows() throws IOException {
+        // Regression: the reader once indexed the ORC batch with the global
+        // sample position, so anything past row 1024 (or a second window)
+        // failed with ArrayIndexOutOfBoundsException.
+        int rows = 5_000;
+        int[] values = new int[rows];
+        BitSet nulls = new BitSet();
+        for (int i = 0; i < rows; i++) {
+            values[i] = i * 17;
+            if (i % 101 == 0) {
+                nulls.set(i);
+            }
+        }
+        Column column = Column.ints("big", ColumnType.int32(), values, nulls);
+        OrcCandidate candidate = new OrcCandidate(CompressionKind.SNAPPY,
+                OrcFile.EncodingStrategy.SPEED, OrcFile.CompressionStrategy.SPEED);
+
+        Path file = temp.resolve("big.orc");
+        OrcColumnWriter.write(file, column, candidate);
+
+        for (SampleSpec sample : List.of(new SampleSpec(rows, 1), new SampleSpec(rows, 3))) {
+            Table readBack = OrcTableReader.read(file, sample, List.of(column.name()));
+            assertEquals(rows, readBack.column(column.name()).size());
+            assertTrue(readBack.column(column.name()).equals(column),
+                    "ORC round-trip mismatch for sample " + sample);
+        }
+    }
+
+    @Test
+    void orcReadsConstantColumnsAcrossBatches() throws IOException {
+        // Regression: ORC marks a constant column as repeating and only fills
+        // index 0 of the vector. Indexing with the batch row dereferenced a
+        // null BytesColumnVector buffer past row 0.
+        int rows = 3_000;
+        byte[][] values = new byte[rows][];
+        byte[] constant = "only-value".getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < rows; i++) {
+            values[i] = constant;
+        }
+        Column column = Column.binaries("name", ColumnType.string(), values, new BitSet());
+        OrcCandidate candidate = new OrcCandidate(CompressionKind.SNAPPY,
+                OrcFile.EncodingStrategy.SPEED, OrcFile.CompressionStrategy.SPEED);
+
+        Path file = temp.resolve("constant.orc");
+        OrcColumnWriter.write(file, column, candidate);
+
+        Table readBack = OrcTableReader.read(file, new SampleSpec(rows, 2), List.of(column.name()));
+        assertEquals(rows, readBack.column(column.name()).size());
+        assertTrue(readBack.column(column.name()).equals(column),
+                "ORC round-trip mismatch for a repeating string column");
+    }
+
+    @Test
+    void decimalEqualityIgnoresSignExtension() {
+        // Parquet FIXED_LEN_BYTE_ARRAY stores a sign-extended unscaled value,
+        // ORC/BigInteger stores the minimal form. Same number, different bytes.
+        byte[] padded = new byte[]{0, 0, 0, 0, 0, (byte) 0xBC, 0x61, 0x4E};
+        byte[] minimal = new byte[]{0, (byte) 0xBC, 0x61, 0x4E};
+        Column left = Column.binaries("amount", ColumnType.decimal(18, 4),
+                new byte[][]{padded}, new BitSet());
+        Column right = Column.binaries("amount", ColumnType.decimal(18, 4),
+                new byte[][]{minimal}, new BitSet());
+        assertTrue(left.equals(right), "decimals must compare by unscaled value");
+    }
+
+    @Test
     void orcRoundTripsEverySupportedType() throws IOException {
         OrcCandidate candidate = new OrcCandidate(CompressionKind.SNAPPY,
                 OrcFile.EncodingStrategy.SPEED, OrcFile.CompressionStrategy.SPEED);

@@ -122,7 +122,7 @@ public final class MatrixRunner {
                     readNanos = System.nanoTime() - readStart;
                     if (!verified) {
                         rows.add(row(corpus, table, column, "ORC", "ORC_ADAPTIVE",
-                                candidate.codec().name(), -1, result.bytes(), encodedBytes,
+                                candidate.label(), -1, result.bytes(), encodedBytes,
                                 result.bytes(), writeNanos, readNanos, false, "",
                                 "error: round-trip mismatch"));
                         continue;

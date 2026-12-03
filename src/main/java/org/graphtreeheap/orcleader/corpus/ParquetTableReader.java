@@ -226,10 +226,14 @@ public final class ParquetTableReader {
         }
 
         private byte[] decimalBytes(Group group, int index) {
+            // DECIMAL may be stored as FIXED_LEN_BYTE_ARRAY, whose bytes carry
+            // sign-extension padding. Canonicalize to the minimal two's
+            // complement form so equal numbers compare equal regardless of the
+            // physical representation.
             return switch (field.primitive().getPrimitiveTypeName()) {
                 case INT32 -> BigInteger.valueOf(group.getInteger(index, 0)).toByteArray();
                 case INT64 -> BigInteger.valueOf(group.getLong(index, 0)).toByteArray();
-                default -> group.getBinary(index, 0).getBytes();
+                default -> new BigInteger(group.getBinary(index, 0).getBytes()).toByteArray();
             };
         }
 

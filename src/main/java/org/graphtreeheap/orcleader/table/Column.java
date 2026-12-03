@@ -246,11 +246,25 @@ public final class Column {
                 }
                 yield true;
             }
-            case STRING, BINARY, DECIMAL -> {
+            case STRING, BINARY -> {
                 byte[][] a = (byte[][]) values;
                 byte[][] b = (byte[][]) that.values;
                 for (int i = 0; i < size; i++) {
                     if (!nulls.get(i) && !Arrays.equals(a[i], b[i])) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            case DECIMAL -> {
+                // DECIMAL values are unscaled integers. Compare numerically:
+                // INT64/BINARY Parquet encodings and ORC may differ only in
+                // sign-extension padding.
+                byte[][] a = (byte[][]) values;
+                byte[][] b = (byte[][]) that.values;
+                for (int i = 0; i < size; i++) {
+                    if (!nulls.get(i)
+                            && !new java.math.BigInteger(a[i]).equals(new java.math.BigInteger(b[i]))) {
                         yield false;
                     }
                 }

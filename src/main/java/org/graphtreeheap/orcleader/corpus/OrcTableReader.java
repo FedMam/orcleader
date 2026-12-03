@@ -81,12 +81,19 @@ public final class OrcTableReader {
         }
 
         int sampled = 0;
+        long nextRow = 0;
         try (RecordReader rows = reader.rows()) {
             for (int w = 0; w < windows; w++) {
-                long start = totalRows * w / windows;
                 int quota = sample.rowsPerWindow(w, windows);
                 if (quota == 0) {
                     continue;
+                }
+                // Spread the window over the file, but never start before the
+                // previous window ended: when the sample covers the whole file
+                // the spread positions alone would overlap.
+                long start = Math.max(totalRows * w / windows, nextRow);
+                if (start >= totalRows) {
+                    break;
                 }
                 rows.seekToRow(start);
                 VectorizedRowBatch batch = schema.createRowBatch();
@@ -95,12 +102,15 @@ public final class OrcTableReader {
                     int rowCount = Math.min(batch.size, quota - taken);
                     for (int r = 0; r < rowCount; r++) {
                         for (ColumnBuffer buffer : buffers) {
-                            buffer.set(sampled, batch);
+                            // `sampled` is the destination row in our own arrays;
+                            // `r` is the row inside the current ORC batch.
+                            buffer.set(sampled, r, batch);
                         }
                         sampled++;
                     }
                     taken += rowCount;
                 }
+                nextRow = start + taken;
             }
         }
 
@@ -149,26 +159,36 @@ public final class OrcTableReader {
             };
         }
 
-        private void set(int row, VectorizedRowBatch batch) {
+        private void set(int row, int batchRow, VectorizedRowBatch batch) {
             ColumnVector vector = batch.cols[field.index()];
-            if (vector.isNull[row]) {
+            // ORC marks a constant column as repeating and only fills index 0.
+            // Indexing with batchRow would read unset entries and, for
+            // BytesColumnVector, dereference a null buffer.
+            int index = vector.isRepeating ? 0 : batchRow;
+            if (vector.isNull[index]) {
                 nulls.set(row);
                 return;
             }
             switch (field.type().kind()) {
-                case BOOLEAN -> ((boolean[]) values)[row] = ((LongColumnVector) vector).vector[row] != 0;
-                case INT32, DATE -> ((int[]) values)[row] = (int) ((LongColumnVector) vector).vector[row];
+                case BOOLEAN -> ((boolean[]) values)[row] =
+                        ((LongColumnVector) vector).vector[index] != 0;
+                case INT32, DATE -> ((int[]) values)[row] =
+                        (int) ((LongColumnVector) vector).vector[index];
                 case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> {
                     if (vector instanceof TimestampColumnVector timestamps) {
-                        ((long[]) values)[row] = timestamps.time[row];
+                        ((long[]) values)[row] = timestamps.time[index];
                     } else {
-                        ((long[]) values)[row] = ((LongColumnVector) vector).vector[row];
+                        ((long[]) values)[row] = ((LongColumnVector) vector).vector[index];
                     }
                 }
-                case FLOAT -> ((float[]) values)[row] = (float) ((DoubleColumnVector) vector).vector[row];
-                case DOUBLE -> ((double[]) values)[row] = ((DoubleColumnVector) vector).vector[row];
-                case STRING, BINARY -> ((byte[][]) values)[row] = bytes((BytesColumnVector) vector, row);
-                case DECIMAL -> ((byte[][]) values)[row] = decimalBytes((DecimalColumnVector) vector, row);
+                case FLOAT -> ((float[]) values)[row] =
+                        (float) ((DoubleColumnVector) vector).vector[index];
+                case DOUBLE -> ((double[]) values)[row] =
+                        ((DoubleColumnVector) vector).vector[index];
+                case STRING, BINARY -> ((byte[][]) values)[row] =
+                        bytes((BytesColumnVector) vector, index);
+                case DECIMAL -> ((byte[][]) values)[row] =
+                        decimalBytes((DecimalColumnVector) vector, index);
             }
         }
 

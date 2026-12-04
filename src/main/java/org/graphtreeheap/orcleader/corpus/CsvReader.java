@@ -11,6 +11,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashSet;
@@ -38,6 +42,9 @@ public final class CsvReader {
     private static final int READ_BUFFER = 64 * 1024;
     private static final Pattern INTEGER = Pattern.compile("[+-]?\\d+");
     private static final Pattern DECIMAL = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
+    private static final Pattern DATE_TOKEN = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+    private static final Pattern TIMESTAMP_TOKEN =
+            Pattern.compile("\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?");
 
     private CsvReader() {
     }
@@ -99,8 +106,8 @@ public final class CsvReader {
             Kind kind = kinds.get(i) == null ? Kind.STRING : kinds.get(i);
             switch (kind) {
                 case BOOLEAN -> booleans[i] = new boolean[rows];
-                case INT32 -> ints[i] = new int[rows];
-                case INT64 -> longs[i] = new long[rows];
+                case INT32, DATE -> ints[i] = new int[rows];
+                case INT64, TIMESTAMP_MILLIS -> longs[i] = new long[rows];
                 case DOUBLE -> doubles[i] = new double[rows];
                 case STRING -> binaries[i] = new byte[rows][];
             }
@@ -123,11 +130,13 @@ public final class CsvReader {
                     switch (kind) {
                         case BOOLEAN -> booleans[i][r] = Boolean.parseBoolean(token);
                         case INT32 -> ints[i][r] = Integer.parseInt(token);
+                        case DATE -> ints[i][r] = (int) LocalDate.parse(token).toEpochDay();
                         case INT64 -> longs[i][r] = Long.parseLong(token);
+                        case TIMESTAMP_MILLIS -> longs[i][r] = parseTimestampMillis(token);
                         case DOUBLE -> doubles[i][r] = Double.parseDouble(token);
                         case STRING -> binaries[i][r] = token.getBytes(StandardCharsets.UTF_8);
                     }
-                } catch (NumberFormatException e) {
+                } catch (NumberFormatException | DateTimeParseException e) {
                     throw new IOException("column " + names.get(i) + " value '" + token
                             + "' is not a " + kind, e);
                 }
@@ -144,7 +153,10 @@ public final class CsvReader {
             Column column = switch (kind) {
                 case BOOLEAN -> Column.booleans(names.get(i), ColumnType.booleanType(), booleans[i], nulls[i]);
                 case INT32 -> Column.ints(names.get(i), ColumnType.int32(), ints[i], nulls[i]);
+                case DATE -> Column.ints(names.get(i), ColumnType.date(), ints[i], nulls[i]);
                 case INT64 -> Column.longs(names.get(i), ColumnType.int64(), longs[i], nulls[i]);
+                case TIMESTAMP_MILLIS -> Column.longs(names.get(i), ColumnType.timestampMillis(),
+                        longs[i], nulls[i]);
                 case DOUBLE -> Column.doubles(names.get(i), ColumnType.doubleType(), doubles[i], nulls[i]);
                 case STRING -> Column.binaries(names.get(i), ColumnType.string(), binaries[i], nulls[i]);
             };
@@ -282,7 +294,37 @@ public final class CsvReader {
         if (DECIMAL.matcher(token).matches()) {
             return Kind.DOUBLE;
         }
+        if (DATE_TOKEN.matcher(token).matches()) {
+            try {
+                LocalDate.parse(token);
+                return Kind.DATE;
+            } catch (DateTimeParseException e) {
+                return Kind.STRING;
+            }
+        }
+        if (TIMESTAMP_TOKEN.matcher(token).matches()) {
+            try {
+                parseTimestampMillis(token);
+                return Kind.TIMESTAMP_MILLIS;
+            } catch (DateTimeParseException e) {
+                return Kind.STRING;
+            }
+        }
         return Kind.STRING;
+    }
+
+    /**
+     * Parses a naive date or date-time as a UTC instant. CSV text carries no
+     * zone, so treating the wall clock as UTC matches how Parquet and ORC
+     * timestamps are exposed by the readers.
+     */
+    private static long parseTimestampMillis(String token) {
+        if (DATE_TOKEN.matcher(token).matches()) {
+            return LocalDate.parse(token).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();
+        }
+        return LocalDateTime.parse(token.replace(' ', 'T'))
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli();
     }
 
     private static Kind merge(Kind current, Kind next) {
@@ -294,6 +336,13 @@ public final class CsvReader {
         }
         if (current == Kind.BOOLEAN || next == Kind.BOOLEAN) {
             return Kind.STRING;
+        }
+        boolean currentTemporal = current == Kind.DATE || current == Kind.TIMESTAMP_MILLIS;
+        boolean nextTemporal = next == Kind.DATE || next == Kind.TIMESTAMP_MILLIS;
+        if (currentTemporal || nextTemporal) {
+            // A date and a timestamp can share a timestamp column; mixing a
+            // temporal with a number or boolean cannot.
+            return currentTemporal && nextTemporal ? Kind.TIMESTAMP_MILLIS : Kind.STRING;
         }
         if (current == Kind.DOUBLE || next == Kind.DOUBLE) {
             return Kind.DOUBLE;
@@ -315,7 +364,7 @@ public final class CsvReader {
     }
 
     private enum Kind {
-        BOOLEAN, INT32, INT64, DOUBLE, STRING
+        BOOLEAN, INT32, DATE, INT64, TIMESTAMP_MILLIS, DOUBLE, STRING
     }
 
     @FunctionalInterface

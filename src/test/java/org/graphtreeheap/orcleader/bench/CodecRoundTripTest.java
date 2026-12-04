@@ -1,7 +1,12 @@
 package org.graphtreeheap.orcleader.bench;
 
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hive.ql.exec.vector.TimestampColumnVector;
+import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
 import org.apache.orc.CompressionKind;
 import org.apache.orc.OrcFile;
+import org.apache.orc.Reader;
+import org.apache.orc.RecordReader;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.graphtreeheap.orcleader.corpus.OrcTableReader;
@@ -18,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.List;
+import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -187,16 +193,65 @@ class CodecRoundTripTest {
         OrcCandidate candidate = new OrcCandidate(CompressionKind.SNAPPY,
                 OrcFile.EncodingStrategy.SPEED, OrcFile.CompressionStrategy.SPEED);
         for (Column column : allColumns()) {
-            if (column.type().kind() == ColumnType.Kind.TIMESTAMP_MICROS) {
-                // ORC 2.3.1's writer path used here only handles millisecond timestamps.
-                continue;
-            }
             Path file = temp.resolve("all-" + column.name() + ".orc");
             OrcColumnWriter.write(file, column, candidate);
             Table readBack = OrcTableReader.read(file, new SampleSpec(column.size(), 1),
                     List.of(column.name()));
             assertTrue(readBack.column(column.name()).equals(column),
                     "ORC round-trip mismatch for " + column);
+        }
+    }
+
+    @Test
+    void orcPreservesSubMillisecondTimestamps() throws IOException {
+        long[] micros = {
+                1_700_000_000_000_644L,
+                1_700_000_000_001_329L,
+                1_700_000_000_002_000L,
+        };
+        Column column = Column.longs("ts", ColumnType.timestampMicros(), micros, new BitSet());
+        Path file = temp.resolve("micros.orc");
+        OrcColumnWriter.write(file, column, OrcColumnWriter.defaultCandidate());
+
+        Table readBack = OrcTableReader.read(file, new SampleSpec(micros.length, 1), List.of("ts"));
+        long[] actual = new long[micros.length];
+        for (int i = 0; i < actual.length; i++) {
+            actual[i] = readBack.column("ts").longValue(i);
+        }
+        assertArrayEquals(micros, actual);
+    }
+
+    @Test
+    void orcTimestampsAreNormalizedToUtcAcrossZones() throws IOException {
+        TimeZone original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+        try {
+            long epochMillis = 1_420_070_400_000L; // 2015-01-01T00:00:00Z
+            Column column = Column.longs("ts", ColumnType.timestampMillis(),
+                    new long[]{epochMillis}, new BitSet());
+            Path file = temp.resolve("zone.orc");
+            OrcColumnWriter.write(file, column, OrcColumnWriter.defaultCandidate());
+
+            // ORC stores a wall clock: the UTC wall clock of the instant, when
+            // expressed in Tokyo's UTC+9, is the local epoch millis V - 9h.
+            assertEquals(epochMillis - 9 * 3_600_000L, rawTimestamp(file));
+
+            Table readBack = OrcTableReader.read(file, new SampleSpec(1, 1), List.of("ts"));
+            assertEquals(epochMillis, readBack.column("ts").longValue(0));
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    private static long rawTimestamp(Path file) throws IOException {
+        Configuration conf = new Configuration();
+        Reader reader = OrcFile.createReader(
+                new org.apache.hadoop.fs.Path(file.toAbsolutePath().toString()),
+                OrcFile.readerOptions(conf));
+        try (RecordReader rows = reader.rows()) {
+            VectorizedRowBatch batch = reader.getSchema().createRowBatch();
+            rows.nextBatch(batch);
+            return ((TimestampColumnVector) batch.cols[0]).time[0];
         }
     }
 

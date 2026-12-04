@@ -146,6 +146,47 @@ class ColumnProfilerTest {
     }
 
     @Test
+    void nanDoesNotPoisonMinMaxAndAllNanIsUnknown() {
+        double[] mixed = {Double.NaN, 1.5, -2.0, Double.NaN, 3.0};
+        ColumnProfile profile = profiler.profile(
+                Column.doubles("d", ColumnType.doubleType(), mixed, new BitSet()));
+        assertEquals("-2.0", profile.min());
+        assertEquals("3.0", profile.max());
+        // Only 1.5 -> -2.0 is an ordered pair; the NaN transitions are unordered.
+        assertEquals(Order.DECREASING, profile.sortedness().order());
+        assertEquals(3, profile.sortedness().unordered());
+
+        double[] allNan = new double[10];
+        java.util.Arrays.fill(allNan, Double.NaN);
+        ColumnProfile nanProfile = profiler.profile(
+                Column.doubles("nan", ColumnType.doubleType(), allNan, new BitSet()));
+        assertEquals(Order.UNKNOWN, nanProfile.sortedness().order());
+        assertEquals(0, nanProfile.sortedness().comparisons());
+        assertNull(nanProfile.min());
+        assertNull(nanProfile.max());
+        assertEquals(1, nanProfile.distinctCount());
+    }
+
+    @Test
+    void formatsDatesAndTimestampsAsIso() {
+        ColumnProfile dates = profiler.profile(Column.ints(
+                "d", ColumnType.date(), new int[]{0, 1, 2}, new BitSet()));
+        assertEquals("1970-01-01", dates.min());
+        assertEquals("1970-01-03", dates.max());
+        assertEquals("1970-01-01", dates.numericStats().min());
+
+        ColumnProfile millis = profiler.profile(Column.longs(
+                "ms", ColumnType.timestampMillis(), new long[]{0L, 1_000L}, new BitSet()));
+        assertEquals("1970-01-01T00:00:00Z", millis.min());
+        assertEquals("1970-01-01T00:00:01Z", millis.max());
+
+        ColumnProfile micros = profiler.profile(Column.longs(
+                "us", ColumnType.timestampMicros(), new long[]{0L, 1_500L}, new BitSet()));
+        assertEquals("1970-01-01T00:00:00Z", micros.min());
+        assertEquals("1970-01-01T00:00:00.001500Z", micros.max());
+    }
+
+    @Test
     void fallsBackToSketchesWhenExactCardinalityBudgetIsExceeded() {
         int[] values = new int[20_000];
         for (int i = 0; i < values.length; i++) {

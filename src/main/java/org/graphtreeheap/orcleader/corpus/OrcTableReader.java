@@ -17,7 +17,13 @@ import org.graphtreeheap.orcleader.table.ColumnType;
 import org.graphtreeheap.orcleader.table.Table;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.LinkedHashSet;
@@ -33,6 +39,13 @@ import java.util.logging.Logger;
 public final class OrcTableReader {
 
     private static final Logger LOG = Logger.getLogger(OrcTableReader.class.getName());
+
+    /**
+     * ORC timestamps are zone-less and carry no declared unit. Files written by
+     * the benchmark harness record the original unit here so a millisecond
+     * column round-trips as milliseconds; everything else defaults to micros.
+     */
+    public static final String TIMESTAMP_UNIT_KEY = "orcleader.timestamp.unit";
 
     private OrcTableReader() {
     }
@@ -50,6 +63,7 @@ public final class OrcTableReader {
 
         Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
                 ? null : new LinkedHashSet<>(selectedColumns);
+        boolean millisecondTimestamps = usesMillisecondTimestamps(reader);
         List<Field> fields = new ArrayList<>();
         List<String> fieldNames = schema.getFieldNames();
         for (int i = 0; i < children.size(); i++) {
@@ -59,6 +73,9 @@ public final class OrcTableReader {
                 continue;
             }
             ColumnType type = mapType(field);
+            if (type != null && type.isTimestamp() && millisecondTimestamps) {
+                type = ColumnType.timestampMillis();
+            }
             if (type == null) {
                 LOG.warning("skipping ORC column '" + name
                         + "' of unsupported type " + field.getCategory());
@@ -121,13 +138,24 @@ public final class OrcTableReader {
         return Table.of(columns, totalRows);
     }
 
+    private static boolean usesMillisecondTimestamps(Reader reader) {
+        if (!reader.hasMetadataValue(TIMESTAMP_UNIT_KEY)) {
+            return false;
+        }
+        ByteBuffer value = reader.getMetadataValue(TIMESTAMP_UNIT_KEY).duplicate();
+        String unit = StandardCharsets.UTF_8.decode(value).toString();
+        return "millis".equalsIgnoreCase(unit);
+    }
+
     static ColumnType mapType(TypeDescription type) {
         return switch (type.getCategory()) {
             case BOOLEAN -> ColumnType.booleanType();
             case BYTE, SHORT, INT -> ColumnType.int32();
             case LONG -> ColumnType.int64();
             case DATE -> ColumnType.date();
-            case TIMESTAMP, TIMESTAMP_INSTANT -> ColumnType.timestampMillis();
+            // ORC timestamps are nanosecond-capable; micros is the closest
+            // type we can represent without losing sub-millisecond values.
+            case TIMESTAMP, TIMESTAMP_INSTANT -> ColumnType.timestampMicros();
             case FLOAT -> ColumnType.floatType();
             case DOUBLE -> ColumnType.doubleType();
             case STRING, VARCHAR, CHAR -> ColumnType.string();
@@ -174,13 +202,11 @@ public final class OrcTableReader {
                         ((LongColumnVector) vector).vector[index] != 0;
                 case INT32, DATE -> ((int[]) values)[row] =
                         (int) ((LongColumnVector) vector).vector[index];
-                case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> {
-                    if (vector instanceof TimestampColumnVector timestamps) {
-                        ((long[]) values)[row] = timestamps.time[index];
-                    } else {
-                        ((long[]) values)[row] = ((LongColumnVector) vector).vector[index];
-                    }
-                }
+                case INT64 -> ((long[]) values)[row] = ((LongColumnVector) vector).vector[index];
+                case TIMESTAMP_MILLIS -> ((long[]) values)[row] =
+                        timestampMillis((TimestampColumnVector) vector, index);
+                case TIMESTAMP_MICROS -> ((long[]) values)[row] =
+                        timestampMicros((TimestampColumnVector) vector, index);
                 case FLOAT -> ((float[]) values)[row] =
                         (float) ((DoubleColumnVector) vector).vector[index];
                 case DOUBLE -> ((double[]) values)[row] =
@@ -190,6 +216,26 @@ public final class OrcTableReader {
                 case DECIMAL -> ((byte[][]) values)[row] =
                         decimalBytes((DecimalColumnVector) vector, index);
             }
+        }
+
+        /**
+         * ORC timestamps are zone-less wall clocks. The vector exposes that wall
+         * clock as millis in the JVM's default zone, whereas Parquet exposes epoch
+         * millis. Interpret the wall clock as UTC so both readers return the same
+         * instant regardless of the machine's time zone.
+         */
+        private static long timestampMillis(TimestampColumnVector timestamps, int index) {
+            LocalDateTime wallClock = LocalDateTime.ofInstant(
+                    Instant.ofEpochMilli(timestamps.time[index]), ZoneId.systemDefault());
+            return wallClock.toInstant(ZoneOffset.UTC).toEpochMilli();
+        }
+
+        private static long timestampMicros(TimestampColumnVector timestamps, int index) {
+            long seconds = Math.floorDiv(timestamps.time[index], 1_000L);
+            LocalDateTime wallClock = LocalDateTime.ofInstant(
+                    Instant.ofEpochSecond(seconds, timestamps.nanos[index]), ZoneId.systemDefault());
+            Instant utc = wallClock.toInstant(ZoneOffset.UTC);
+            return utc.getEpochSecond() * 1_000_000L + utc.getNano() / 1_000L;
         }
 
         private static byte[] bytes(BytesColumnVector vector, int row) {

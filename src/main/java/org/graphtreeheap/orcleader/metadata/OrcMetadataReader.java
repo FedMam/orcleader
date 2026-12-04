@@ -20,6 +20,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -173,10 +174,12 @@ final class OrcMetadataReader {
                     booleans.getTrueCount() > 0 ? "true" : "false");
         }
         if (stat instanceof DateColumnStatistics dates) {
-            return new StatsPair(dates.getMinimumLocalDate() == null
-                    ? null : dates.getMinimumLocalDate().toString(),
-                    dates.getMaximumLocalDate() == null
-                            ? null : dates.getMaximumLocalDate().toString());
+            // getMinimumLocalDate() returns a Hive date whose toString is
+            // "Hybrid AD ...", so format the epoch day directly instead.
+            return new StatsPair(dates.getMinimumDayOfEpoch() == Long.MIN_VALUE
+                    ? null : LocalDate.ofEpochDay(dates.getMinimumDayOfEpoch()).toString(),
+                    dates.getMaximumDayOfEpoch() == Long.MAX_VALUE
+                            ? null : LocalDate.ofEpochDay(dates.getMaximumDayOfEpoch()).toString());
         }
         if (stat instanceof DecimalColumnStatistics decimals) {
             return new StatsPair(decimals.getMinimum() == null
@@ -185,10 +188,10 @@ final class OrcMetadataReader {
                             ? null : decimals.getMaximum().bigDecimalValue().toPlainString());
         }
         if (stat instanceof TimestampColumnStatistics timestamps) {
-            return new StatsPair(timestamps.getMinimum() == null
-                    ? null : timestamps.getMinimum().toString(),
-                    timestamps.getMaximum() == null
-                            ? null : timestamps.getMaximum().toString());
+            java.sql.Timestamp min = timestamps.getMinimumUTC();
+            java.sql.Timestamp max = timestamps.getMaximumUTC();
+            return new StatsPair(min == null ? null : min.toInstant().toString(),
+                    max == null ? null : max.toInstant().toString());
         }
         if (stat instanceof BinaryColumnStatistics || stat instanceof CollectionColumnStatistics) {
             return new StatsPair(null, null);

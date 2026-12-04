@@ -20,6 +20,7 @@ import org.apache.orc.TypeDescription;
 import org.apache.orc.Writer;
 import org.apache.orc.impl.PhysicalFsWriter;
 import org.apache.orc.impl.writer.WriterEncryptionVariant;
+import org.graphtreeheap.orcleader.corpus.OrcTableReader;
 import org.graphtreeheap.orcleader.table.Column;
 import org.graphtreeheap.orcleader.table.ColumnType;
 
@@ -28,6 +29,10 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Objects;
 
 /**
@@ -63,6 +68,12 @@ public final class OrcColumnWriter {
         long start = System.nanoTime();
         try (Writer writer = OrcFile.createWriter(
                 new org.apache.hadoop.fs.Path(file.toAbsolutePath().toString()), options)) {
+            if (column.type().isTimestamp()) {
+                String unit = column.type().kind() == ColumnType.Kind.TIMESTAMP_MILLIS
+                        ? "millis" : "micros";
+                writer.addUserMetadata(OrcTableReader.TIMESTAMP_UNIT_KEY,
+                        java.nio.ByteBuffer.wrap(unit.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
             VectorizedRowBatch batch = schema.createRowBatch();
             ColumnVector vector = vectorFor(column, batch.getMaxSize());
             batch.cols[0] = vector;
@@ -89,7 +100,7 @@ public final class OrcColumnWriter {
             case INT32 -> TypeDescription.createInt();
             case INT64 -> TypeDescription.createLong();
             case DATE -> TypeDescription.createDate();
-            case TIMESTAMP_MILLIS -> TypeDescription.createTimestamp();
+            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> TypeDescription.createTimestamp();
             case FLOAT -> TypeDescription.createFloat();
             case DOUBLE -> TypeDescription.createDouble();
             case STRING -> TypeDescription.createString();
@@ -97,21 +108,17 @@ public final class OrcColumnWriter {
             case DECIMAL -> TypeDescription.createDecimal()
                     .withPrecision(type.precision())
                     .withScale(type.scale());
-            case TIMESTAMP_MICROS -> throw new UnsupportedOperationException(
-                    "ORC writer does not support microsecond timestamps in this harness");
         };
     }
 
     private static ColumnVector vectorFor(Column column, int capacity) {
         return switch (column.type().kind()) {
             case BOOLEAN, INT32, INT64, DATE -> new LongColumnVector(capacity);
-            case TIMESTAMP_MILLIS -> new TimestampColumnVector(capacity);
+            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> new TimestampColumnVector(capacity);
             case FLOAT, DOUBLE -> new DoubleColumnVector(capacity);
             case STRING, BINARY -> new BytesColumnVector(capacity);
             case DECIMAL -> new DecimalColumnVector(capacity,
                     column.type().precision(), column.type().scale());
-            case TIMESTAMP_MICROS -> throw new UnsupportedOperationException(
-                    "ORC writer does not support microsecond timestamps in this harness");
         };
     }
 
@@ -129,21 +136,32 @@ public final class OrcColumnWriter {
                 case BOOLEAN -> ((LongColumnVector) vector).vector[i] = column.booleanValue(row) ? 1 : 0;
                 case INT32, DATE -> ((LongColumnVector) vector).vector[i] = column.intValue(row);
                 case INT64 -> ((LongColumnVector) vector).vector[i] = column.longValue(row);
-                case TIMESTAMP_MILLIS -> {
-                    TimestampColumnVector timestamps = (TimestampColumnVector) vector;
-                    timestamps.time[i] = column.longValue(row);
-                    timestamps.nanos[i] = 0;
-                }
+                case TIMESTAMP_MILLIS -> storeTimestamp((TimestampColumnVector) vector, i,
+                        column.longValue(row) * 1_000L);
+                case TIMESTAMP_MICROS -> storeTimestamp((TimestampColumnVector) vector, i,
+                        column.longValue(row));
                 case FLOAT -> ((DoubleColumnVector) vector).vector[i] = column.floatValue(row);
                 case DOUBLE -> ((DoubleColumnVector) vector).vector[i] = column.doubleValue(row);
                 case STRING, BINARY -> ((BytesColumnVector) vector).setVal(i, column.bytesValue(row));
                 case DECIMAL -> ((DecimalColumnVector) vector).set(i,
                         new HiveDecimalWritable(HiveDecimal.create(
                                 new BigInteger(column.bytesValue(row)), column.type().scale())));
-                case TIMESTAMP_MICROS -> throw new UnsupportedOperationException(
-                        "ORC writer does not support microsecond timestamps in this harness");
             }
         }
+    }
+
+    /**
+     * ORC stores timestamps as a zone-less wall clock. Express the UTC instant in
+     * the JVM's zone so {@code OrcTableReader} can normalize it back to UTC.
+     */
+    private static void storeTimestamp(TimestampColumnVector vector, int index, long epochMicros) {
+        long seconds = Math.floorDiv(epochMicros, 1_000_000L);
+        long microsOfSecond = Math.floorMod(epochMicros, 1_000_000L);
+        int nanos = (int) (microsOfSecond * 1_000L);
+        LocalDateTime wallClock = LocalDateTime.ofInstant(
+                Instant.ofEpochSecond(seconds, nanos), ZoneOffset.UTC);
+        vector.time[index] = wallClock.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        vector.nanos[index] = nanos;
     }
 
     /** Convenience for tests and callers that want a sane default candidate. */

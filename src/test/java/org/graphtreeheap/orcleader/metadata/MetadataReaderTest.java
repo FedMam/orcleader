@@ -97,6 +97,21 @@ class MetadataReaderTest {
     }
 
     @Test
+    void readsOrcDateStatisticsAsIsoDates() throws IOException {
+        Column column = Column.ints("day", ColumnType.date(),
+                new int[]{0, 10, 100}, new BitSet());
+        Path file = tempDir.resolve("days.orc");
+        OrcColumnWriter.write(file, column, OrcColumnWriter.defaultCandidate());
+
+        ColumnMetadata leaf = MetadataReader.read(file, null, List.of()).column("day");
+
+        assertNotNull(leaf);
+        assertEquals("DATE", leaf.physicalType());
+        assertEquals("1970-01-01", leaf.statisticsMin());
+        assertEquals("1970-04-11", leaf.statisticsMax());
+    }
+
+    @Test
     void infersCsvMetadataFromTheSample() throws IOException {
         Path file = tempDir.resolve("people.csv");
         Files.writeString(file, """

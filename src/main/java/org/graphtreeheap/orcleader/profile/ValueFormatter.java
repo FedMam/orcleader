@@ -5,6 +5,8 @@ import org.graphtreeheap.orcleader.table.ColumnType;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
 
 /** Human-readable rendering of a {@link ValueKey} for profiles and reports. */
 final class ValueFormatter {
@@ -19,8 +21,16 @@ final class ValueFormatter {
     static String format(ColumnType type, ValueKey value, int maxLength) {
         String text = switch (type.kind()) {
             case BOOLEAN -> Boolean.toString(value.booleanValue());
-            case INT32, DATE -> Long.toString(value.longValue());
-            case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> Long.toString(value.longValue());
+            case INT32 -> Long.toString(value.longValue());
+            case DATE -> LocalDate.ofEpochDay(value.longValue()).toString();
+            case INT64 -> Long.toString(value.longValue());
+            case TIMESTAMP_MILLIS -> Instant.ofEpochMilli(value.longValue()).toString();
+            case TIMESTAMP_MICROS -> {
+                long micros = value.longValue();
+                long seconds = Math.floorDiv(micros, 1_000_000L);
+                long nanos = Math.floorMod(micros, 1_000_000L) * 1_000L;
+                yield Instant.ofEpochSecond(seconds, nanos).toString();
+            }
             case FLOAT -> Float.toString(value.floatValue());
             case DOUBLE -> Double.toString(value.doubleValue());
             case STRING -> new String(value.bytesValue(), StandardCharsets.UTF_8);

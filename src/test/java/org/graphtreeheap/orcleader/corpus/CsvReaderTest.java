@@ -46,6 +46,25 @@ class CsvReaderTest {
     }
 
     @Test
+    void infersDatesAndTimestampsAsUtcInstants() throws IOException {
+        Path file = temp.resolve("times.csv");
+        Files.writeString(file, """
+                day,ts
+                2016-01-01,2016-01-01 00:00:00
+                2016-01-02,2016-01-01 00:00:01
+                """, StandardCharsets.UTF_8);
+
+        Table table = CsvReader.read(file, CsvOptions.csv(), SampleSpec.of(100, 1));
+
+        assertEquals(ColumnType.Kind.DATE, table.column("day").type().kind());
+        assertEquals(ColumnType.Kind.TIMESTAMP_MILLIS, table.column("ts").type().kind());
+        assertEquals(java.time.LocalDate.of(2016, 1, 1).toEpochDay(),
+                table.column("day").intValue(0));
+        assertEquals(1_451_606_400_000L, table.column("ts").longValue(0));
+        assertEquals(1_451_606_401_000L, table.column("ts").longValue(1));
+    }
+
+    @Test
     void tpcLayoutKeepsTrailingDelimiterFromBecomingAPhantomColumn() throws IOException {
         Path file = temp.resolve("lineitem.tbl");
         Files.writeString(file, """

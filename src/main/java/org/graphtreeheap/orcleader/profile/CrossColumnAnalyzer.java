@@ -66,8 +66,10 @@ final class CrossColumnAnalyzer {
             Table table, List<ColumnProfile> profiles) {
         List<ColumnProfile> lowCardinality = new ArrayList<>();
         for (ColumnProfile profile : profiles) {
+            // A constant column has no dictionary to share; including it floods
+            // the hints with trivial pairs.
             if (profile.distinctExact()
-                    && profile.distinctCount() > 0
+                    && profile.distinctCount() > 1
                     && profile.distinctCount() <= MAX_DICTIONARY_DISTINCT) {
                 lowCardinality.add(profile);
                 if (lowCardinality.size() == MAX_DICTIONARY_COLUMNS) {
@@ -97,7 +99,8 @@ final class CrossColumnAnalyzer {
                 Set<ValueKey> union = new HashSet<>(left);
                 union.addAll(right);
                 double jaccard = (double) intersection.size() / union.size();
-                if (intersection.size() > 0 && jaccard >= 0.50) {
+                // Binary sets are universal; a two-value "dictionary" says nothing.
+                if (union.size() >= 3 && intersection.size() > 0 && jaccard >= 0.50) {
                     result.add(new CrossColumnStats.SharedDictionary(
                             lowCardinality.get(i).name(),
                             lowCardinality.get(j).name(),
@@ -109,6 +112,8 @@ final class CrossColumnAnalyzer {
         }
         result.sort(Comparator.comparingDouble(CrossColumnStats.SharedDictionary::jaccard)
                 .reversed()
+                .thenComparing(Comparator.comparingLong(
+                        CrossColumnStats.SharedDictionary::unionValues).reversed())
                 .thenComparing(CrossColumnStats.SharedDictionary::columnA)
                 .thenComparing(CrossColumnStats.SharedDictionary::columnB));
         return result.size() <= 20 ? result : new ArrayList<>(result.subList(0, 20));
@@ -134,7 +139,8 @@ final class CrossColumnAnalyzer {
 
         List<ColumnProfile> dependents = new ArrayList<>();
         for (ColumnProfile profile : profiles) {
-            if (profile.nonNullCount() > 0) {
+            // Constant columns are trivially dependent on everything.
+            if (profile.nonNullCount() > 0 && profile.distinctCount() > 1) {
                 dependents.add(profile);
                 if (dependents.size() == MAX_FD_DEPENDENTS) {
                     break;
@@ -152,6 +158,7 @@ final class CrossColumnAnalyzer {
                 }
                 Column right = table.column(dependent.name());
                 Map<ValueKey, ValueKey> mapping = new HashMap<>();
+                Set<ValueKey> observedLeft = new HashSet<>();
                 long checked = 0;
                 boolean holds = true;
                 for (int row = 0; row < rowsToCheck && holds; row++) {
@@ -160,13 +167,15 @@ final class CrossColumnAnalyzer {
                     }
                     ValueKey leftValue = ValueKey.of(left, row);
                     ValueKey rightValue = ValueKey.of(right, row);
+                    observedLeft.add(leftValue);
                     ValueKey previous = mapping.putIfAbsent(leftValue, rightValue);
                     if (previous != null && !previous.equals(rightValue)) {
                         holds = false;
                     }
                     checked++;
                 }
-                if (holds && checked > 0) {
+                // A determinant that never varies in the checked rows proves nothing.
+                if (holds && checked > 0 && observedLeft.size() > 1) {
                     result.add(new CrossColumnStats.FunctionalDependency(
                             determinant.name(), dependent.name(), checked));
                     if (result.size() == MAX_FDS) {

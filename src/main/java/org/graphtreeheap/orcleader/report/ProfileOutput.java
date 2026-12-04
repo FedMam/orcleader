@@ -10,6 +10,7 @@ import org.graphtreeheap.orcleader.profile.SortednessStats;
 import org.graphtreeheap.orcleader.profile.StringStats;
 import org.graphtreeheap.orcleader.profile.TableProfile;
 import org.graphtreeheap.orcleader.profile.ValueFrequency;
+import org.graphtreeheap.orcleader.table.ColumnType;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -383,6 +384,12 @@ public final class ProfileOutput {
     private static String shape(ColumnProfile column) {
         if (column.stringShape() != null) {
             return column.stringShape().name();
+        }
+        if (column.type().kind() == ColumnType.Kind.DATE) {
+            return "DATE";
+        }
+        if (column.type().isTimestamp()) {
+            return "TIMESTAMP";
         }
         if (column.numericStats() != null) {
             return "NUMERIC";

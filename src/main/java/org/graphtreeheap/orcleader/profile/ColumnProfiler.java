@@ -79,13 +79,28 @@ public final class ColumnProfiler {
             }
             numeric.accept(current);
 
-            int toMin = min == null ? -1 : ValueComparator.compare(column.type(), current, min);
-            if (toMin != ValueComparator.UNORDERED && toMin < 0) {
-                min = current;
+            // NaN has no place in the order, so it must not seed min/max either.
+            if (min == null) {
+                if (ValueComparator.compare(column.type(), current, current)
+                        != ValueComparator.UNORDERED) {
+                    min = current;
+                }
+            } else {
+                int toMin = ValueComparator.compare(column.type(), current, min);
+                if (toMin != ValueComparator.UNORDERED && toMin < 0) {
+                    min = current;
+                }
             }
-            int toMax = max == null ? 1 : ValueComparator.compare(column.type(), current, max);
-            if (toMax != ValueComparator.UNORDERED && toMax > 0) {
-                max = current;
+            if (max == null) {
+                if (ValueComparator.compare(column.type(), current, current)
+                        != ValueComparator.UNORDERED) {
+                    max = current;
+                }
+            } else {
+                int toMax = ValueComparator.compare(column.type(), current, max);
+                if (toMax != ValueComparator.UNORDERED && toMax > 0) {
+                    max = current;
+                }
             }
 
             if (previous != null) {
@@ -233,7 +248,8 @@ public final class ColumnProfiler {
         private SortednessStats toStats(int nonNull) {
             Order order;
             if (comparisons == 0) {
-                order = nonNull > 0 ? Order.CONSTANT : Order.UNKNOWN;
+                // A single value is constant; a stream of unordered (NaN) pairs is not.
+                order = nonNull > 0 && unordered == 0 ? Order.CONSTANT : Order.UNKNOWN;
             } else if (equal == comparisons) {
                 order = Order.CONSTANT;
             } else if (increasing == comparisons) {
@@ -549,8 +565,8 @@ public final class ColumnProfiler {
             switch (type.kind()) {
                 case INT32, DATE, INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> {
                     if (hasNumericValue) {
-                        min = Long.toString(longMin);
-                        max = Long.toString(longMax);
+                        min = ValueFormatter.format(type, ValueKey.ofLong(longMin), MAX_DISPLAY_LENGTH);
+                        max = ValueFormatter.format(type, ValueKey.ofLong(longMax), MAX_DISPLAY_LENGTH);
                     }
                 }
                 case DECIMAL -> {

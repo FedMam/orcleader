@@ -11,6 +11,11 @@ import org.graphtreeheap.orcleader.bench.MatrixRunner;
 import org.graphtreeheap.orcleader.bench.OrcCandidate;
 import org.graphtreeheap.orcleader.corpus.CsvOptions;
 import org.graphtreeheap.orcleader.corpus.SampleSpec;
+import org.graphtreeheap.orcleader.profile.AnalyzeConfig;
+import org.graphtreeheap.orcleader.profile.ProfileRunner;
+import org.graphtreeheap.orcleader.profile.ProfilerConfig;
+import org.graphtreeheap.orcleader.profile.TableProfile;
+import org.graphtreeheap.orcleader.report.ProfileOutput;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -50,13 +55,18 @@ public final class Main {
             printUsage(System.out);
             return args.length == 0 ? 2 : 0;
         }
-        String command = args[0];
-        if (!command.equals("matrix")) {
-            System.err.println("unknown command: " + command);
-            printUsage(System.err);
-            return 2;
-        }
+        return switch (args[0]) {
+            case "matrix" -> runMatrix(args);
+            case "analyze" -> runAnalyze(args);
+            default -> {
+                System.err.println("unknown command: " + args[0]);
+                printUsage(System.err);
+                yield 2;
+            }
+        };
+    }
 
+    private static int runMatrix(String[] args) throws IOException {
         List<Path> inputs = new ArrayList<>();
         Path outputDir = Path.of("target", "matrix");
         Path tempDir = Path.of("target", "matrix-tmp");
@@ -121,6 +131,76 @@ public final class Main {
                 + ", " + outputDir.resolve("matrix.json")
                 + ", " + outputDir.resolve("summary.txt"));
         return rows.stream().anyMatch(MatrixRow::ok) ? 0 : 1;
+    }
+
+    private static int runAnalyze(String[] args) throws IOException {
+        List<Path> inputs = new ArrayList<>();
+        Path outputDir = Path.of("target", "analyze");
+        Path jsonFile = null;
+        int sampleRows = 20_000;
+        int windows = 4;
+        int topK = ProfilerConfig.DEFAULT_TOP_K;
+        int windowSize = ProfilerConfig.DEFAULT_WINDOW_SIZE;
+        int maxExactDistinct = ProfilerConfig.DEFAULT_MAX_EXACT_DISTINCT;
+        int maxExactTotal = ProfilerConfig.DEFAULT_MAX_EXACT_TOTAL;
+        List<String> columns = List.of();
+        CsvOptions csvOptions = null;
+
+        for (int i = 1; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "--input", "-i" -> inputs.add(Path.of(requireValue(args, ++i, arg)));
+                case "--out", "-o" -> outputDir = Path.of(requireValue(args, ++i, arg));
+                case "--json" -> jsonFile = Path.of(requireValue(args, ++i, arg));
+                case "--sample-rows" -> sampleRows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--windows" -> windows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--columns" -> columns = split(requireValue(args, ++i, arg));
+                case "--top-k" -> topK = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--window-size" -> windowSize = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-exact-distinct" ->
+                        maxExactDistinct = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-exact-total" ->
+                        maxExactTotal = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--csv-header" -> csvOptions = csvOptions(true, ',');
+                case "--csv-delimiter" -> csvOptions = csvOptions(
+                        csvOptions != null && csvOptions.header(),
+                        delimiter(requireValue(args, ++i, arg)));
+                case "--keep-empty" -> csvOptions = keepEmpty(csvOptions);
+                case "--help", "-h" -> {
+                    printUsage(System.out);
+                    return 0;
+                }
+                default -> throw new IllegalArgumentException("unknown option: " + arg);
+            }
+        }
+
+        if (inputs.isEmpty()) {
+            throw new IllegalArgumentException("--input is required");
+        }
+        if (jsonFile != null && inputs.size() > 1) {
+            throw new IllegalArgumentException("--json accepts a single input");
+        }
+
+        ProfilerConfig profilerConfig = new ProfilerConfig(
+                topK, windowSize, maxExactDistinct, maxExactTotal);
+        AnalyzeConfig config = new AnalyzeConfig(
+                new SampleSpec(sampleRows, windows), columns, csvOptions, profilerConfig);
+        ProfileRunner runner = new ProfileRunner(config);
+
+        for (Path input : inputs) {
+            System.out.println("analyzing " + input);
+            TableProfile profile = runner.run(input);
+            System.out.println();
+            System.out.print(ProfileOutput.renderText(profile));
+            if (jsonFile != null) {
+                ProfileOutput.writeJson(profile, jsonFile);
+                System.out.println("wrote " + jsonFile);
+            } else {
+                ProfileOutput.Artifacts artifacts = ProfileOutput.write(profile, outputDir);
+                System.out.println("wrote " + artifacts.json() + ", " + artifacts.text());
+            }
+        }
+        return 0;
     }
 
     private static CsvOptions csvOptions(boolean header, char delimiter) {
@@ -218,17 +298,34 @@ public final class Main {
 
     private static void printUsage(java.io.PrintStream out) {
         out.println("""
-                orcleader — Parquet/ORC encoding measurement harness (M0)
+                orcleader — Parquet/ORC analyzer and measurement harness
 
                 Usage:
-                  orcleader matrix --input <file> [--input <file> ...] [options]
+                  orcleader analyze --input <file> [--input <file> ...] [options]
+                  orcleader matrix  --input <file> [--input <file> ...] [options]
 
                 Inputs:
                   .parquet, .orc, .csv, .tbl, .dat, .tsv, .txt
                   CSV/TPC files are type-inferred from the sample; header and
                   delimiter are inferred from the extension and can be overridden.
 
-                Options:
+                analyze — metadata reader + column profiler (M1):
+                  -i, --input <file>        file to analyze (repeatable)
+                  -o, --out <dir>           output directory (default target/analyze)
+                      --json <file>         write JSON here (single input only)
+                      --sample-rows <n>     rows sampled per file (default 20000)
+                      --windows <n>         contiguous sample windows (default 4)
+                      --columns <a,b,c>     only these columns
+                      --top-k <n>           frequent values/deltas per column (default 5)
+                      --window-size <n>     rows per local-sortedness window (default 1024)
+                      --max-exact-distinct <n> per-column exact cardinality cap
+                      --max-exact-total <n> whole-table exact cardinality budget
+                      --csv-header          first CSV line is a header
+                      --csv-delimiter <c>   "," "|" "\\t" or literal character
+                      --keep-empty          empty CSV field is an empty string, not NULL
+                  -h, --help
+
+                matrix — ground-truth encoding/codec measurement (M0):
                   -i, --input <file>        corpus file (repeatable)
                   -o, --out <dir>           output directory (default target/matrix)
                       --temp-dir <dir>      scratch directory for ORC candidates
@@ -243,12 +340,10 @@ public final class Main {
                       --csv-delimiter <c>   "," "|" "\\t" or literal character
                       --keep-empty          empty CSV field is an empty string, not NULL
                       --no-verify           skip round-trip decoding
-                  -h, --help
 
                 Outputs:
-                  matrix.csv     one row per (column, encoding, codec)
-                  matrix.json    the same data as JSON
-                  summary.txt    per-column winners and oracle totals
+                  analyze: <name>.json and <name>.txt per input
+                  matrix:  matrix.csv, matrix.json, summary.txt
                 """);
     }
 }

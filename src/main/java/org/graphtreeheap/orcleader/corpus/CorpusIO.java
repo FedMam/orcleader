@@ -34,7 +34,8 @@ public final class CorpusIO {
                 || name.endsWith(".tsv") || name.endsWith(".txt")) {
             CsvOptions options = csvOptions != null ? csvOptions
                     : (name.endsWith(".tbl") || name.endsWith(".dat") ? CsvOptions.tpc() : CsvOptions.csv());
-            return CsvReader.read(path, options, sample);
+            Table table = CsvReader.read(path, options, sample);
+            return columns == null || columns.isEmpty() ? table : table.select(columns);
         }
         throw new IOException("unknown corpus format (expected .parquet, .orc, .csv, .tbl or .dat): " + path);
     }

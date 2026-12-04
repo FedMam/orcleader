@@ -1,0 +1,30 @@
+package org.graphtreeheap.orcleader.profile;
+
+import org.graphtreeheap.orcleader.metadata.FileMetadata;
+
+import java.util.List;
+
+/**
+ * Everything {@code orcleader analyze} knows about one file: footer metadata,
+ * per-column profiles, and cross-column hints.
+ */
+public record TableProfile(
+        FileMetadata metadata,
+        int sampledRows,
+        long sourceRows,
+        List<ColumnProfile> columns,
+        CrossColumnStats crossColumn) {
+
+    public TableProfile {
+        columns = List.copyOf(columns);
+    }
+
+    public ColumnProfile column(String name) {
+        for (ColumnProfile column : columns) {
+            if (column.name().equals(name)) {
+                return column;
+            }
+        }
+        return null;
+    }
+}

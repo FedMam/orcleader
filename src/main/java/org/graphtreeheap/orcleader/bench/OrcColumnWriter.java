@@ -30,9 +30,6 @@ import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Objects;
 
 /**
@@ -55,6 +52,7 @@ public final class OrcColumnWriter {
 
         OrcFile.WriterOptions options = OrcFile.writerOptions(conf)
                 .setSchema(schema)
+                .useUTCTimestamp(true)
                 .compress(candidate.codec())
                 .encodingStrategy(candidate.encodingStrategy())
                 .overwrite(true);
@@ -151,16 +149,14 @@ public final class OrcColumnWriter {
     }
 
     /**
-     * ORC stores timestamps as a zone-less wall clock. Express the UTC instant in
-     * the JVM's zone so {@code OrcTableReader} can normalize it back to UTC.
+     * The writer uses UTC for wall-clock timestamps, matching the sample model
+     * without converting through a local zone or its daylight-saving gaps.
      */
     private static void storeTimestamp(TimestampColumnVector vector, int index, long epochMicros) {
         long seconds = Math.floorDiv(epochMicros, 1_000_000L);
         long microsOfSecond = Math.floorMod(epochMicros, 1_000_000L);
         int nanos = (int) (microsOfSecond * 1_000L);
-        LocalDateTime wallClock = LocalDateTime.ofInstant(
-                Instant.ofEpochSecond(seconds, nanos), ZoneOffset.UTC);
-        vector.time[index] = wallClock.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        vector.time[index] = Instant.ofEpochSecond(seconds, nanos).toEpochMilli();
         vector.nanos[index] = nanos;
     }
 

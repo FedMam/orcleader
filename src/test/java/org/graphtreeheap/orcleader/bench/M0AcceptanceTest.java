@@ -67,13 +67,14 @@ class M0AcceptanceTest {
         assertTrue(Files.size(out.resolve("matrix.json")) > 0);
         String summary = Files.readString(out.resolve("summary.txt"), StandardCharsets.UTF_8);
         assertTrue(summary.contains("Ground-truth matrix"));
-        assertTrue(summary.contains("oracle total"));
+        assertTrue(summary.contains("sum of one-column minima"));
+        assertTrue(summary.contains("coverage: 4/4 columns"));
     }
 
     private static Map<String, Long> byteSizes(List<MatrixRow> rows) {
         Map<String, Long> sizes = new HashMap<>();
         for (MatrixRow row : rows) {
-            String key = row.column() + "|" + row.format() + "|" + row.encoding()
+            String key = row.sampleWindow() + "|" + row.column() + "|" + row.format() + "|" + row.encoding()
                     + "|" + row.codec() + "|" + row.level();
             Long previous = sizes.put(key, row.fileBytes());
             assertNull(previous, "duplicate candidate key: " + key);

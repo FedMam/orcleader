@@ -22,13 +22,14 @@ public final class TableProfiler {
                 config.topK(), config.windowSize(), exactLimit);
         List<ColumnProfile> profiles = new ArrayList<>(table.columns().size());
         for (Column column : table.columns()) {
-            profiles.add(profiler.profile(column));
+            profiles.add(profiler.profile(column, table.windowStarts()));
         }
         return new TableProfile(
                 metadata,
                 table.rowCount(),
                 table.sourceRowCount(),
                 profiles,
-                CrossColumnAnalyzer.analyze(table, profiles));
+                CrossColumnAnalyzer.analyze(table, profiles),
+                table.windowStarts());
     }
 }

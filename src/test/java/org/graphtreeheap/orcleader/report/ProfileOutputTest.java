@@ -18,12 +18,30 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProfileOutputTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void sameBasenameInDifferentDirectoriesKeepsBothReports() throws IOException {
+        Path first = Files.createDirectories(tempDir.resolve("a")).resolve("data.csv");
+        Path second = Files.createDirectories(tempDir.resolve("b")).resolve("data.csv");
+        Files.writeString(first, "id\n1\n");
+        Files.writeString(second, "id\n2\n");
+        ProfileRunner runner = new ProfileRunner(AnalyzeConfig.defaults());
+        Path out = tempDir.resolve("out");
+        ProfileOutput.Artifacts a = ProfileOutput.write(runner.run(first), out);
+        String original = Files.readString(a.json());
+        ProfileOutput.Artifacts b = ProfileOutput.write(runner.run(second), out);
+        assertNotEquals(a.json(), b.json());
+        assertNotEquals(a.text(), b.text());
+        assertEquals(original, Files.readString(a.json()));
+        assertTrue(Files.readString(b.json()).contains(second.toString()));
+    }
 
     @Test
     void profilesACsvAndWritesDeterministicTextAndJson() throws IOException {

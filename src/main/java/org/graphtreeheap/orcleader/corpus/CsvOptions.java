@@ -12,6 +12,14 @@ package org.graphtreeheap.orcleader.corpus;
 public record CsvOptions(char delimiter, boolean header, boolean emptyAsNull,
                          boolean dropTrailingDelimiter) {
 
+    public static CsvOptions forPath(java.nio.file.Path path) {
+        String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+        if (name.endsWith(".tbl") || name.endsWith(".dat")) {
+            return tpc();
+        }
+        return name.endsWith(".tsv") ? delimited('\t', true) : csv();
+    }
+
     public static CsvOptions csv() {
         return new CsvOptions(',', true, true, false);
     }

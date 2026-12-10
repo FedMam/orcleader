@@ -18,6 +18,51 @@ class ColumnProfilerTest {
     private final ColumnProfiler profiler = new ColumnProfiler(5, 1024, 10_000);
 
     @Test
+    void sampleWindowsDoNotCreateArtificialAdjacency() {
+        ColumnProfile numbers = profiler.profile(Column.ints("id", ColumnType.int32(),
+                new int[]{1, 2, 1_000, 1_001}, new BitSet()), java.util.List.of(0, 2));
+        assertEquals(2, numbers.numericStats().deltaCount());
+        assertEquals("1", numbers.numericStats().deltaMax());
+        assertEquals(2, numbers.sortedness().comparisons());
+        assertEquals(2, numbers.sortedness().longestIncreasingRun());
+
+        Column constant = Column.ints("constant", ColumnType.int32(),
+                new int[]{7, 7, 7, 7}, new BitSet());
+        assertEquals(2, profiler.profile(constant, java.util.List.of(0, 2)).runLengths().runs());
+        assertEquals(2, profiler.profile(constant, java.util.List.of(0, 2)).runLengths().maxRunLength());
+        BitSet nulls = new BitSet();
+        nulls.set(0, 4);
+        assertEquals(2, profiler.profile(Column.ints("null", ColumnType.int32(), new int[4], nulls),
+                java.util.List.of(0, 2)).runLengths().runs());
+
+        byte[][] values = java.util.stream.Stream.of("aa0", "aa1", "zz0", "zz1")
+                .map(value -> value.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new);
+        assertEquals(2.0, profiler.profile(Column.binaries("text", ColumnType.string(), values, new BitSet()),
+                java.util.List.of(0, 2)).stringStats().avgAdjacentCommonPrefix());
+    }
+
+    @Test
+    void respectsSmallAndZeroSharesOfTheExactBudget() {
+        ProfilerConfig config = new ProfilerConfig(1, 1, 1, 1);
+        assertEquals(1, config.exactDistinctLimit(1));
+        assertEquals(0, config.exactDistinctLimit(2));
+        Column column = Column.ints("id", ColumnType.int32(), new int[]{1, 2, 4}, new BitSet());
+        ColumnProfile profile = new ColumnProfiler(1, 1, 0).profile(column);
+        assertFalse(profile.distinctExact());
+        assertFalse(profile.numericStats().deltaEntropyExact());
+        assertFalse(new ColumnProfiler(1, 1, 1).profile(column).distinctExact());
+    }
+
+    @Test
+    void signedZeroDeltaIsNumericallyZero() {
+        NumericStats stats = profiler.profile(Column.doubles("zero", ColumnType.doubleType(),
+                new double[]{0.0, -0.0}, new BitSet())).numericStats();
+        assertEquals(1.0, stats.deltaZeroRatio());
+        assertEquals(0.0, stats.deltaNegativeRatio());
+        assertEquals(0.0, stats.deltaPositiveRatio());
+    }
+
+    @Test
     void profilesIntegersWithNullsSortednessRunsAndDeltas() {
         int[] values = {1, 2, 0, 3, 4, 4, 4, 5};
         BitSet nulls = new BitSet();

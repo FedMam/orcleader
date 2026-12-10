@@ -35,8 +35,8 @@ public final class ColumnProfiler {
         if (windowSize < 1) {
             throw new IllegalArgumentException("windowSize must be positive: " + windowSize);
         }
-        if (exactDistinctLimit < 1) {
-            throw new IllegalArgumentException("exactDistinctLimit must be positive: " + exactDistinctLimit);
+        if (exactDistinctLimit < 0) {
+            throw new IllegalArgumentException("exactDistinctLimit must be non-negative: " + exactDistinctLimit);
         }
         this.topK = topK;
         this.windowSize = windowSize;
@@ -46,27 +46,45 @@ public final class ColumnProfiler {
     }
 
     public ColumnProfile profile(Column column) {
+        return profile(column, column.size() == 0 ? List.of() : List.of(0));
+    }
+
+    ColumnProfile profile(Column column, List<Integer> windowStarts) {
         int rows = column.size();
         int nullCount = column.nullCount();
         int nonNull = rows - nullCount;
         double nullRatio = rows == 0 ? 0.0 : (double) nullCount / rows;
         if (nonNull == 0) {
-            return allNullProfile(column, rows, nullCount, nullRatio);
+            return allNullProfile(column, rows, nullCount, nullRatio, windowStarts);
         }
 
-        FrequencySketch values = new FrequencySketch(exactDistinctLimit, candidateCapacity, entropyCapacity);
+        // Share the exact-entry budget between value and delta frequency maps.
+        int deltaBudget = Math.min(exactDistinctLimit / 2, 4096);
+        FrequencySketch values = new FrequencySketch(
+                exactDistinctLimit - deltaBudget, candidateCapacity, entropyCapacity);
         SortednessAccumulator sortedness = new SortednessAccumulator(windowSize);
         RunAccumulator runs = new RunAccumulator();
         NumericAccumulator numeric = NumericAccumulator.create(
-                column.type(), exactDistinctLimit, candidateCapacity, entropyCapacity);
+                column.type(), deltaBudget, candidateCapacity, entropyCapacity);
         StringAccumulator strings = StringAccumulator.create(column.type());
 
         ValueKey min = null;
         ValueKey max = null;
         ValueKey previous = null;
         int previousRow = -1;
+        int nextWindow = 0;
 
         for (int row = 0; row < rows; row++) {
+            if (nextWindow < windowStarts.size() && row == windowStarts.get(nextWindow)) {
+                previous = null;
+                previousRow = -1;
+                sortedness.resetRuns();
+                runs.breakSequence();
+                if (strings != null) {
+                    strings.previousBytes = null;
+                }
+                nextWindow++;
+            }
             if (column.isNull(row)) {
                 runs.add(null);
                 continue;
@@ -145,11 +163,19 @@ public final class ColumnProfiler {
                 "ok");
     }
 
-    private ColumnProfile allNullProfile(Column column, int rows, int nullCount, double nullRatio) {
+    private ColumnProfile allNullProfile(Column column, int rows, int nullCount, double nullRatio,
+                                         List<Integer> windowStarts) {
         SortednessStats sortedness = new SortednessStats(
                 Order.UNKNOWN, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0,
                 0, 0, 0, 0, windowSize, 0, 0.0, false);
-        RunLengthStats runs = new RunLengthStats(rows == 0 ? 0 : 1, rows, rows, rows);
+        int maxRun = 0;
+        for (int w = 0; w < windowStarts.size(); w++) {
+            int end = w + 1 < windowStarts.size() ? windowStarts.get(w + 1) : rows;
+            maxRun = Math.max(maxRun, end - windowStarts.get(w));
+        }
+        int runCount = windowStarts.size();
+        RunLengthStats runs = new RunLengthStats(runCount, rows,
+                runCount == 0 ? 0.0 : (double) rows / runCount, maxRun);
         StringShape shape = switch (column.type().kind()) {
             case STRING, BINARY -> StringShape.EMPTY;
             default -> null;
@@ -290,9 +316,13 @@ public final class ColumnProfiler {
         private boolean currentIsNull;
         private ValueKey currentValue;
 
+        private void breakSequence() {
+            currentRun = 0;
+        }
+
         private void add(ValueKey value) {
             boolean isNull = value == null;
-            if (runs == 0) {
+            if (currentRun == 0) {
                 start(isNull, value);
                 return;
             }
@@ -362,9 +392,8 @@ public final class ColumnProfiler {
             if (!numeric) {
                 return new NumericAccumulator(type, null, 0);
             }
-            int deltaExact = Math.max(256, Math.min(exactLimit, 4096));
             return new NumericAccumulator(type,
-                    new FrequencySketch(deltaExact, candidateCapacity, Math.min(entropyCapacity, 4096)),
+                    new FrequencySketch(exactLimit, candidateCapacity, Math.min(entropyCapacity, 4096)),
                     5);
         }
 
@@ -510,7 +539,7 @@ public final class ColumnProfiler {
             return switch (delta.kind()) {
                 case ValueKey.LONG -> Long.signum(delta.longValue());
                 case ValueKey.DOUBLE, ValueKey.FLOAT ->
-                        Double.compare(delta.doubleValue(), 0.0);
+                        delta.doubleValue() == 0.0 ? 0 : Double.compare(delta.doubleValue(), 0.0);
                 case ValueKey.BYTES -> new BigInteger(delta.bytesValue()).signum();
                 default -> 0;
             };

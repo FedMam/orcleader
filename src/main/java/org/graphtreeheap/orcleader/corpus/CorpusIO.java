@@ -32,8 +32,7 @@ public final class CorpusIO {
         }
         if (name.endsWith(".csv") || name.endsWith(".tbl") || name.endsWith(".dat")
                 || name.endsWith(".tsv") || name.endsWith(".txt")) {
-            CsvOptions options = csvOptions != null ? csvOptions
-                    : (name.endsWith(".tbl") || name.endsWith(".dat") ? CsvOptions.tpc() : CsvOptions.csv());
+            CsvOptions options = csvOptions != null ? csvOptions : CsvOptions.forPath(path);
             Table table = CsvReader.read(path, options, sample);
             return columns == null || columns.isEmpty() ? table : table.select(columns);
         }

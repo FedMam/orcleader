@@ -23,6 +23,31 @@ class MatrixRunnerTest {
     Path temp;
 
     @Test
+    void measuresContiguousWindowsIndependently() throws IOException {
+        Path csv = temp.resolve("windows.csv");
+        StringBuilder input = new StringBuilder("id\n");
+        for (int i = 0; i < 10_000; i++) {
+            input.append(i).append('\n');
+        }
+        Files.writeString(csv, input);
+        HarnessConfig config = new HarnessConfig(new SampleSpec(20, 2),
+                List.of(Format.PARQUET, Format.ORC),
+                List.of(new CodecSpec(CompressionCodecName.UNCOMPRESSED, -1)),
+                List.of(new OrcCandidate(CompressionKind.NONE,
+                        OrcFile.EncodingStrategy.SPEED, OrcFile.CompressionStrategy.SPEED)),
+                List.of(), temp.resolve("scratch"), null, true);
+        List<MatrixRow> rows = new MatrixRunner(config).run(List.of(csv));
+        assertEquals(java.util.Set.of(0, 1), rows.stream().map(MatrixRow::sampleWindow)
+                .collect(java.util.stream.Collectors.toSet()));
+        assertTrue(rows.stream().allMatch(row -> row.ok() && row.rows() == 10));
+        assertEquals(4, rows.stream().map(row -> row.format() + ":" + row.sampleWindow()).distinct().count());
+        Path out = temp.resolve("window-output");
+        MatrixOutput.write(rows, out);
+        assertTrue(Files.readAllLines(out.resolve("matrix.csv")).get(0).endsWith("sample_window"));
+        assertTrue(Files.readString(out.resolve("matrix.json")).contains("\"sampleWindow\":1"));
+    }
+
+    @Test
     void writesVerifiedMatrixAndAllThreeOutputShapes() throws IOException {
         Path csv = temp.resolve("input.csv");
         StringBuilder content = new StringBuilder("id,name,amount\n");
@@ -53,6 +78,13 @@ class MatrixRunnerTest {
             assertTrue(row.writeNanos() > 0, "no write time measured for " + row);
             assertTrue(row.readNanos() > 0, "no read time measured for " + row);
             assertEquals("id", row.column());
+            if (row.format().equals("ORC")) {
+                assertEquals(-1, row.encodedBytes());
+                assertEquals(-1, row.compressedBytes());
+            } else {
+                assertTrue(row.encodedBytes() > 0);
+                assertTrue(row.compressedBytes() > 0);
+            }
         }
         assertTrue(rows.stream().anyMatch(row -> "PARQUET".equals(row.format())));
         assertTrue(rows.stream().anyMatch(row -> "ORC".equals(row.format())));

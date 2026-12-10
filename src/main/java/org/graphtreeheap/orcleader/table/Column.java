@@ -156,6 +156,20 @@ public final class Column {
         return new Column(name, type, size, (BitSet) nulls.clone(), copy);
     }
 
+    /** Copies a contiguous range; binary cells remain shared read-only values. */
+    public Column slice(int from, int to) {
+        Objects.checkFromToIndex(from, to, size);
+        Object selected = switch (type.kind()) {
+            case BOOLEAN -> Arrays.copyOfRange((boolean[]) values, from, to);
+            case INT32, DATE -> Arrays.copyOfRange((int[]) values, from, to);
+            case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> Arrays.copyOfRange((long[]) values, from, to);
+            case FLOAT -> Arrays.copyOfRange((float[]) values, from, to);
+            case DOUBLE -> Arrays.copyOfRange((double[]) values, from, to);
+            case STRING, BINARY, DECIMAL -> Arrays.copyOfRange((byte[][]) values, from, to);
+        };
+        return new Column(name, type, to - from, nulls.get(from, to), selected);
+    }
+
     private static byte[][] cloneBytes(byte[][] source) {
         byte[][] result = new byte[source.length][];
         for (int i = 0; i < source.length; i++) {

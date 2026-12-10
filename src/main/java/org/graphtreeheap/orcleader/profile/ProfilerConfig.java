@@ -37,6 +37,6 @@ public record ProfilerConfig(int topK, int windowSize, int maxExactDistinct, int
 
     public int exactDistinctLimit(int columnCount) {
         int share = maxExactTotal / Math.max(1, columnCount);
-        return Math.max(64, Math.min(maxExactDistinct, share));
+        return Math.min(maxExactDistinct, share);
     }
 }

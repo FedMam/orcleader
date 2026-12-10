@@ -13,10 +13,12 @@ public record TableProfile(
         int sampledRows,
         long sourceRows,
         List<ColumnProfile> columns,
-        CrossColumnStats crossColumn) {
+        CrossColumnStats crossColumn,
+        List<Integer> windowStarts) {
 
     public TableProfile {
         columns = List.copyOf(columns);
+        windowStarts = List.copyOf(windowStarts);
     }
 
     public ColumnProfile column(String name) {

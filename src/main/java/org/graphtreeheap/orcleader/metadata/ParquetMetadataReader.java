@@ -75,42 +75,27 @@ final class ParquetMetadataReader {
         Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
                 ? null : new LinkedHashSet<>(selectedColumns);
         List<Leaf> leaves = new ArrayList<>();
-        for (int i = 0; i < schema.getFieldCount(); i++) {
-            collect(schema.getType(i), schema.getType(i).getName(), 0, 0, 0, wanted, leaves);
+        for (org.apache.parquet.column.ColumnDescriptor descriptor : schema.getColumns()) {
+            String[] segments = descriptor.getPath();
+            String path = String.join(".", segments);
+            String name = segments[segments.length - 1];
+            if (wanted != null && !wanted.contains(path) && !wanted.contains(name)) {
+                continue;
+            }
+            boolean nullable = false;
+            GroupType parent = schema;
+            for (String segment : segments) {
+                Type type = parent.getType(segment);
+                nullable |= type.isRepetition(Type.Repetition.OPTIONAL);
+                if (!type.isPrimitive()) {
+                    parent = type.asGroupType();
+                }
+            }
+            leaves.add(new Leaf(name, path, descriptor.getPrimitiveType(), nullable,
+                    descriptor.getMaxRepetitionLevel() > 0, segments.length - 1,
+                    descriptor.getMaxDefinitionLevel(), descriptor.getMaxRepetitionLevel()));
         }
         return leaves;
-    }
-
-    private static void collect(Type type, String path, int depth, int definitionLevel,
-                                int repetitionLevel, Set<String> wanted, List<Leaf> leaves) {
-        int nextDefinition = definitionLevel
-                + (type.getRepetition() == Type.Repetition.OPTIONAL ? 1 : 0);
-        int nextRepetition = repetitionLevel
-                + (type.getRepetition() == Type.Repetition.REPEATED ? 1 : 0);
-
-        if (type.isPrimitive()) {
-            String name = type.getName();
-            if (wanted != null && !wanted.contains(path) && !wanted.contains(name)) {
-                return;
-            }
-            leaves.add(new Leaf(
-                    name,
-                    path,
-                    type.asPrimitiveType(),
-                    type.getRepetition() == Type.Repetition.OPTIONAL,
-                    type.getRepetition() == Type.Repetition.REPEATED,
-                    depth,
-                    nextDefinition,
-                    nextRepetition));
-            return;
-        }
-
-        GroupType group = type.asGroupType();
-        for (int i = 0; i < group.getFieldCount(); i++) {
-            Type child = group.getType(i);
-            collect(child, path + "." + child.getName(), depth + 1,
-                    nextDefinition, nextRepetition, wanted, leaves);
-        }
     }
 
     private static String pathOf(ColumnChunkMetaData chunk) {

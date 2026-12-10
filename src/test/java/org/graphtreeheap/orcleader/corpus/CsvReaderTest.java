@@ -12,12 +12,60 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CsvReaderTest {
 
     @TempDir
     Path temp;
+
+    @Test
+    void preservesSubMillisecondTimestampsAsText() throws IOException {
+        Path file = temp.resolve("precise.csv");
+        String first = "2024-01-01 00:00:00.000001";
+        String second = "2024-01-01 00:00:00.000002001";
+        Files.writeString(file, "ts\n" + first + "\n" + second + "\n");
+        Column column = CsvReader.read(file, CsvOptions.csv(), new SampleSpec(100, 1)).column("ts");
+        assertEquals(ColumnType.Kind.STRING, column.type().kind());
+        assertEquals(first, new String(column.bytesValue(0), StandardCharsets.UTF_8));
+        assertEquals(second, new String(column.bytesValue(1), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void corpusDispatchInfersTabsFromTheExtension() throws IOException {
+        Path file = temp.resolve("sample.tsv");
+        Files.writeString(file, "id\tname\n1\talpha\n2\tbeta\n");
+        Table table = CorpusIO.read(file, new SampleSpec(100, 1), java.util.List.of());
+        assertEquals(2, table.columns().size());
+        assertEquals(2, table.rowCount());
+        assertEquals(2, table.column("id").intValue(1));
+    }
+
+    @Test
+    void preservesLargeIntegersWhenMixedWithFractions() throws IOException {
+        for (String values : new String[]{"9007199254740993\n1.5\n", "1.5\n9007199254740993\n"}) {
+            Path file = temp.resolve("mixed.csv");
+            Files.writeString(file, "n\n" + values);
+            Column column = CsvReader.read(file, CsvOptions.csv(), new SampleSpec(100, 1)).column("n");
+            assertEquals(ColumnType.Kind.STRING, column.type().kind());
+            assertEquals(values.lines().toList(), java.util.stream.IntStream.range(0, column.size())
+                    .mapToObj(i -> new String(column.bytesValue(i), StandardCharsets.UTF_8)).toList());
+        }
+    }
+
+    @Test
+    void rejectsMultilineFieldsAndUnclosedQuotes() throws IOException {
+        for (String content : new String[]{
+                "id,text\n1,\"hello\nworld\"\n2,end\n",
+                "id,text\n1,\"unfinished"}) {
+            Path file = temp.resolve("invalid.csv");
+            Files.writeString(file, content);
+            IOException error = assertThrows(IOException.class,
+                    () -> CsvReader.read(file, CsvOptions.csv(), new SampleSpec(100, 1)));
+            assertTrue(error.getMessage().contains("unclosed CSV quote"));
+        }
+    }
 
     @Test
     void infersTypesAndNullsFromHeaderCsv() throws IOException {
@@ -95,6 +143,9 @@ class CsvReaderTest {
         Table table = CsvReader.read(file, CsvOptions.csv(), SampleSpec.of(20, 2));
 
         assertEquals(20, table.rowCount());
+        assertEquals(java.util.List.of(0, 10), table.windowStarts());
+        assertEquals(table.windowStarts(), table.select(java.util.List.of("value")).windowStarts());
+        assertEquals(10, table.window(1).rowCount());
         Column values = table.column("value");
         int firstWindowMax = 0;
         for (int i = 0; i < 10; i++) {

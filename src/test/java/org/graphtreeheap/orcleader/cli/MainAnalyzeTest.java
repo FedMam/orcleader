@@ -20,6 +20,41 @@ class MainAnalyzeTest {
     Path tempDir;
 
     @Test
+    void csvOverridesAreIndependentOfTheirOrder() throws IOException {
+        Path file = tempDir.resolve("tabs.csv");
+        Files.writeString(file, "id\tname\n1\t\n");
+        java.util.List<String[]> options = java.util.List.of(
+                new String[]{"--csv-delimiter", "tab", "--keep-empty", "--csv-header"},
+                new String[]{"--csv-header", "--keep-empty", "--csv-delimiter", "tab"});
+        for (int i = 0; i < options.size(); i++) {
+            Path json = tempDir.resolve("order" + i + ".json");
+            java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
+                    "analyze", "--input", file.toString(), "--json", json.toString()));
+            args.addAll(java.util.List.of(options.get(i)));
+            captureStdout(() -> Main.run(args.toArray(String[]::new)));
+            String report = Files.readString(json);
+            assertTrue(report.contains("\"type\": \"INT32\""));
+            assertTrue(report.contains("\"sample\": {\n    \"rows\": 1"));
+            assertFalse(report.contains("\"nulls\": 1"));
+        }
+    }
+
+    @Test
+    void keepEmptyPreservesEachInputDialect() throws IOException {
+        for (String extension : java.util.List.of("csv", "tbl")) {
+            Path file = tempDir.resolve("empty." + extension);
+            Files.writeString(file, extension.equals("csv") ? "id,name\n1,\n" : "1||\n");
+            Path json = tempDir.resolve(extension + ".json");
+            captureStdout(() -> Main.run(new String[]{"analyze", "--input", file.toString(),
+                    "--json", json.toString(), "--keep-empty"}));
+            String report = Files.readString(json);
+            assertTrue(report.contains("\"type\": \"INT32\""));
+            assertTrue(report.contains("\"sample\": {\n    \"rows\": 1"));
+            assertFalse(report.contains("\"nulls\": 1"));
+        }
+    }
+
+    @Test
     void analyzeWritesTableAndJsonAndHonoursColumnSelection() throws IOException {
         Path file = tempDir.resolve("people.csv");
         StringBuilder content = new StringBuilder("id,name,secret\n");
@@ -40,9 +75,13 @@ class MainAnalyzeTest {
         }));
 
         assertTrue(printed.contains("Column statistics"));
-        assertTrue(Files.exists(out.resolve("people.csv.json")));
-        assertTrue(Files.exists(out.resolve("people.csv.txt")));
-        String json = Files.readString(out.resolve("people.csv.json"), StandardCharsets.UTF_8);
+        Path jsonPath;
+        try (var files = Files.list(out)) {
+            jsonPath = files.filter(path -> path.getFileName().toString().startsWith("people.csv-"))
+                    .filter(path -> path.toString().endsWith(".json")).findFirst().orElseThrow();
+        }
+        assertTrue(Files.exists(Path.of(jsonPath.toString().replaceFirst("\\.json$", ".txt"))));
+        String json = Files.readString(jsonPath, StandardCharsets.UTF_8);
         assertTrue(json.contains("\"name\": \"id\""));
         assertTrue(json.contains("\"name\": \"name\""));
         assertFalse(json.contains("\"name\": \"secret\""));

@@ -1,5 +1,7 @@
 package org.graphtreeheap.orcleader.bench;
 
+import org.graphtreeheap.orcleader.report.Json;
+
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,7 +14,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -40,7 +41,7 @@ public final class MatrixOutput {
         try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             writer.write("corpus,column,column_type,format,encoding,codec,level,rows,source_rows,"
                     + "file_bytes,encoded_bytes,compressed_bytes,write_nanos,read_nanos,"
-                    + "verified,actual_encodings,status\n");
+                    + "verified,actual_encodings,status,sample_window\n");
             for (MatrixRow row : rows) {
                 writer.write(String.join(",",
                         escape(row.corpus()), escape(row.column()), escape(row.columnType()),
@@ -50,42 +51,38 @@ public final class MatrixOutput {
                         Long.toString(row.encodedBytes()), Long.toString(row.compressedBytes()),
                         Long.toString(row.writeNanos()), Long.toString(row.readNanos()),
                         Boolean.toString(row.verified()), escape(row.actualEncodings()),
-                        escape(row.status())));
+                        escape(row.status()), Integer.toString(row.sampleWindow())));
                 writer.write('\n');
             }
         }
     }
 
     public static void writeJson(List<MatrixRow> rows, Path file) throws IOException {
-        StringBuilder json = new StringBuilder();
-        json.append("[\n");
-        for (int i = 0; i < rows.size(); i++) {
-            MatrixRow row = rows.get(i);
-            json.append("  {\"corpus\":").append(quote(row.corpus()))
-                    .append(",\"column\":").append(quote(row.column()))
-                    .append(",\"columnType\":").append(quote(row.columnType()))
-                    .append(",\"format\":").append(quote(row.format()))
-                    .append(",\"encoding\":").append(quote(row.encoding()))
-                    .append(",\"codec\":").append(quote(row.codec()))
-                    .append(",\"level\":").append(row.level())
-                    .append(",\"rows\":").append(row.rows())
-                    .append(",\"sourceRows\":").append(row.sourceRows())
-                    .append(",\"fileBytes\":").append(row.fileBytes())
-                    .append(",\"encodedBytes\":").append(row.encodedBytes())
-                    .append(",\"compressedBytes\":").append(row.compressedBytes())
-                    .append(",\"writeNanos\":").append(row.writeNanos())
-                    .append(",\"readNanos\":").append(row.readNanos())
-                    .append(",\"verified\":").append(row.verified())
-                    .append(",\"actualEncodings\":").append(quote(row.actualEncodings()))
-                    .append(",\"status\":").append(quote(row.status()))
-                    .append('}');
-            if (i + 1 < rows.size()) {
-                json.append(',');
-            }
-            json.append('\n');
+        List<Map<String, Object>> measurements = new ArrayList<>(rows.size());
+        for (MatrixRow row : rows) {
+            Map<String, Object> measurement = new LinkedHashMap<>();
+            measurement.put("corpus", row.corpus());
+            measurement.put("column", row.column());
+            measurement.put("columnType", row.columnType());
+            measurement.put("format", row.format());
+            measurement.put("encoding", row.encoding());
+            measurement.put("codec", row.codec());
+            measurement.put("level", row.level());
+            measurement.put("rows", row.rows());
+            measurement.put("sourceRows", row.sourceRows());
+            measurement.put("fileBytes", row.fileBytes());
+            measurement.put("encodedBytes", row.encodedBytes());
+            measurement.put("compressedBytes", row.compressedBytes());
+            measurement.put("writeNanos", row.writeNanos());
+            measurement.put("readNanos", row.readNanos());
+            measurement.put("verified", row.verified());
+            measurement.put("actualEncodings", row.actualEncodings());
+            measurement.put("status", row.status());
+            measurement.put("sampleWindow", row.sampleWindow());
+            measurements.add(measurement);
+
         }
-        json.append("]\n");
-        Files.writeString(file, json.toString(), StandardCharsets.UTF_8);
+        Files.writeString(file, Json.compact(measurements) + "\n", StandardCharsets.UTF_8);
     }
 
     public static String summary(List<MatrixRow> rows) {
@@ -98,14 +95,14 @@ public final class MatrixOutput {
 
         Map<String, List<MatrixRow>> byCorpusAndFormat = new LinkedHashMap<>();
         for (MatrixRow row : rows) {
-            byCorpusAndFormat.computeIfAbsent(row.corpus() + "\u0000" + row.format(),
+            byCorpusAndFormat.computeIfAbsent(row.corpus() + "\u0000" + row.format() + "\u0000" + row.sampleWindow(),
                     key -> new ArrayList<>()).add(row);
         }
 
         for (Map.Entry<String, List<MatrixRow>> entry : byCorpusAndFormat.entrySet()) {
-            String[] key = entry.getKey().split("\u0000", 2);
+            String[] key = entry.getKey().split("\u0000", 3);
             List<MatrixRow> group = entry.getValue();
-            out.append(key[0]).append("  [").append(key[1]).append("]\n");
+            out.append(key[0]).append("  [").append(key[1]).append(", sample window ").append(key[2]).append("]\n");
             out.append(String.format(Locale.ROOT, "  %-24s %-22s %-14s %12s %12s %9s %9s%n",
                     "column", "best encoding", "codec", "file bytes", "encoded", "write ms", "read ms"));
 
@@ -123,9 +120,10 @@ public final class MatrixOutput {
             for (Map.Entry<String, MatrixRow> best : bestByColumn.entrySet()) {
                 MatrixRow row = best.getValue();
                 bestTotal += row.fileBytes();
-                out.append(String.format(Locale.ROOT, "  %-24s %-22s %-14s %12d %12d %9.2f %9.2f%n",
+                out.append(String.format(Locale.ROOT, "  %-24s %-22s %-14s %12d %12s %9.2f %9.2f%n",
                         row.column(), row.encoding(), row.candidateLabel(), row.fileBytes(),
-                        row.encodedBytes(), row.writeMillis(), row.readMillis()));
+                        row.encodedBytes() < 0 ? "-" : Long.toString(row.encodedBytes()),
+                        row.writeMillis(), row.readMillis()));
                 MatrixRow plain = group.stream()
                         .filter(r -> r.ok() && r.column().equals(best.getKey())
                                 && "PLAIN".equals(r.encoding())
@@ -138,8 +136,16 @@ public final class MatrixOutput {
                 }
             }
             out.append(String.format(Locale.ROOT,
-                    "  oracle total: %,d bytes per row-set across %d columns%n",
+                    "  sum of one-column minima: %,d bytes across %d columns%n",
                     bestTotal, bestByColumn.size()));
+            long requestedColumns = group.stream().map(MatrixRow::column).distinct().count();
+            out.append(String.format(Locale.ROOT, "  coverage: %d/%d columns%n",
+                    bestByColumn.size(), requestedColumns));
+            out.append("  Diagnostic only: separate file overheads are included; "
+                    + "this is not a whole-file oracle. ORC winners may use different codecs.\n");
+            if (group.stream().anyMatch(row -> !row.ok())) {
+                out.append("  Partial candidate search: failed candidates have no measured size.\n");
+            }
             if (plainComplete && plainTotal > 0) {
                 double saving = 100.0 * (plainTotal - bestTotal) / plainTotal;
                 out.append(String.format(Locale.ROOT,
@@ -176,29 +182,6 @@ public final class MatrixOutput {
             return value;
         }
         return '"' + value.replace("\"", "\"\"") + '"';
-    }
-
-    private static String quote(String value) {
-        Objects.requireNonNull(value, "value");
-        StringBuilder out = new StringBuilder("\"");
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> out.append("\\\"");
-                case '\\' -> out.append("\\\\");
-                case '\n' -> out.append("\\n");
-                case '\r' -> out.append("\\r");
-                case '\t' -> out.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
-                    } else {
-                        out.append(c);
-                    }
-                }
-            }
-        }
-        return out.append('"').toString();
     }
 
     static List<MatrixRow> sortedByColumnAndSize(List<MatrixRow> rows) {

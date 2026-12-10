@@ -25,12 +25,57 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MetadataReaderTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void nestedParquetMetadataIncludesAncestorNullabilityAndRepetition() throws IOException {
+        var schema = org.apache.parquet.schema.MessageTypeParser.parseMessageType("""
+                message nested {
+                  optional group parent { required int32 value; }
+                  repeated int32 items;
+                }
+                """);
+        Path file = tempDir.resolve("nested.parquet");
+        var group = new org.apache.parquet.example.data.simple.SimpleGroupFactory(schema).newGroup();
+        group.addGroup("parent").append("value", 7);
+        group.append("items", 1).append("items", 2);
+        try (var writer = org.apache.parquet.hadoop.example.ExampleParquetWriter
+                .builder(new org.apache.hadoop.fs.Path(file.toString()))
+                .withType(schema).withConf(new org.apache.hadoop.conf.Configuration()).build()) {
+            writer.write(group);
+        }
+        FileMetadata metadata = MetadataReader.read(file, null, List.of());
+        ColumnMetadata value = metadata.column("parent.value");
+        assertTrue(value.nullable());
+        assertFalse(value.repeated());
+        assertEquals(1, value.maxDefinitionLevel());
+        ColumnMetadata items = metadata.column("items");
+        assertTrue(items.repeated());
+        assertEquals(1, items.maxDefinitionLevel());
+        assertEquals(1, items.maxRepetitionLevel());
+    }
+
+    @Test
+    void allNullOrcColumnsHaveNoExtrema() throws IOException {
+        BitSet nulls = new BitSet();
+        nulls.set(0, 3);
+        for (Column column : List.of(
+                Column.booleans("flag", ColumnType.booleanType(), new boolean[3], nulls),
+                Column.longs("number", ColumnType.int64(), new long[3], nulls))) {
+            Path file = tempDir.resolve(column.name() + ".orc");
+            OrcColumnWriter.write(file, column, OrcColumnWriter.defaultCandidate());
+            ColumnMetadata metadata = MetadataReader.read(file, null, List.of()).column(column.name());
+            assertEquals(0, metadata.valueCount());
+            assertNull(metadata.statisticsMin());
+            assertNull(metadata.statisticsMax());
+        }
+    }
 
     @Test
     void readsParquetFooterAndColumnChunkStatistics() throws IOException {

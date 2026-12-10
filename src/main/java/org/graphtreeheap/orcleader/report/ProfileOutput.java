@@ -169,6 +169,7 @@ public final class ProfileOutput {
         Map<String, Object> sample = new LinkedHashMap<>();
         sample.put("rows", profile.sampledRows());
         sample.put("sourceRows", profile.sourceRows());
+        sample.put("windowStarts", profile.windowStarts());
         root.put("sample", sample);
 
         List<Object> columns = new ArrayList<>(profile.columns().size());
@@ -373,7 +374,10 @@ public final class ProfileOutput {
     }
 
     private static String baseName(Path path) {
-        return path.getFileName().toString();
+        String name = path.getFileName().toString();
+        String source = path.toAbsolutePath().normalize().toString();
+        return name.substring(0, Math.min(name.length(), 150)) + "-"
+                + java.util.UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String distinct(ColumnProfile column) {

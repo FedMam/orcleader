@@ -20,10 +20,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.LinkedHashSet;
@@ -54,7 +50,7 @@ public final class OrcTableReader {
         Objects.requireNonNull(path, "path");
         Configuration conf = new Configuration();
         org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
-        Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf));
+        Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf).useUTCTimestamp(true));
         TypeDescription schema = reader.getSchema();
         List<TypeDescription> children = schema.getChildren();
         if (children == null || children.isEmpty()) {
@@ -65,6 +61,8 @@ public final class OrcTableReader {
                 ? null : new LinkedHashSet<>(selectedColumns);
         boolean millisecondTimestamps = usesMillisecondTimestamps(reader);
         List<Field> fields = new ArrayList<>();
+        boolean[] included = new boolean[schema.getMaximumId() + 1];
+        included[schema.getId()] = true;
         List<String> fieldNames = schema.getFieldNames();
         for (int i = 0; i < children.size(); i++) {
             TypeDescription field = children.get(i);
@@ -82,6 +80,7 @@ public final class OrcTableReader {
                 continue;
             }
             fields.add(new Field(i, name, type));
+            included[field.getId()] = true;
         }
         if (fields.isEmpty()) {
             throw new IOException("no readable flat columns in " + path);
@@ -97,9 +96,10 @@ public final class OrcTableReader {
             buffers.add(new ColumnBuffer(field, sample.maxRows()));
         }
 
+        List<Integer> windowStarts = new ArrayList<>();
         int sampled = 0;
         long nextRow = 0;
-        try (RecordReader rows = reader.rows()) {
+        try (RecordReader rows = reader.rows(reader.options().include(included))) {
             for (int w = 0; w < windows; w++) {
                 int quota = sample.rowsPerWindow(w, windows);
                 if (quota == 0) {
@@ -114,6 +114,7 @@ public final class OrcTableReader {
                 }
                 rows.seekToRow(start);
                 VectorizedRowBatch batch = schema.createRowBatch();
+                int windowStart = sampled;
                 int taken = 0;
                 while (taken < quota && rows.nextBatch(batch)) {
                     int rowCount = Math.min(batch.size, quota - taken);
@@ -128,6 +129,9 @@ public final class OrcTableReader {
                     taken += rowCount;
                 }
                 nextRow = start + taken;
+                if (sampled > windowStart) {
+                    windowStarts.add(windowStart);
+                }
             }
         }
 
@@ -135,7 +139,7 @@ public final class OrcTableReader {
         for (ColumnBuffer buffer : buffers) {
             columns.add(buffer.toColumn(sampled));
         }
-        return Table.of(columns, totalRows);
+        return Table.of(columns, totalRows, windowStarts);
     }
 
     private static boolean usesMillisecondTimestamps(Reader reader) {
@@ -187,7 +191,7 @@ public final class OrcTableReader {
             };
         }
 
-        private void set(int row, int batchRow, VectorizedRowBatch batch) {
+        private void set(int row, int batchRow, VectorizedRowBatch batch) throws IOException {
             ColumnVector vector = batch.cols[field.index()];
             // ORC marks a constant column as repeating and only fills index 0.
             // Indexing with batchRow would read unset entries and, for
@@ -218,24 +222,24 @@ public final class OrcTableReader {
             }
         }
 
-        /**
-         * ORC timestamps are zone-less wall clocks. The vector exposes that wall
-         * clock as millis in the JVM's default zone, whereas Parquet exposes epoch
-         * millis. Interpret the wall clock as UTC so both readers return the same
-         * instant regardless of the machine's time zone.
-         */
-        private static long timestampMillis(TimestampColumnVector timestamps, int index) {
-            LocalDateTime wallClock = LocalDateTime.ofInstant(
-                    Instant.ofEpochMilli(timestamps.time[index]), ZoneId.systemDefault());
-            return wallClock.toInstant(ZoneOffset.UTC).toEpochMilli();
+        // Ask ORC to expose wall-clock TIMESTAMP in UTC. TIMESTAMP_INSTANT is
+        // already UTC; neither category needs an additional local-zone conversion.
+        private static long timestampMillis(TimestampColumnVector timestamps, int index) throws IOException {
+            requirePrecision(timestamps, index, 1_000_000);
+            return timestamps.time[index];
         }
 
-        private static long timestampMicros(TimestampColumnVector timestamps, int index) {
+        private static long timestampMicros(TimestampColumnVector timestamps, int index) throws IOException {
+            requirePrecision(timestamps, index, 1_000);
             long seconds = Math.floorDiv(timestamps.time[index], 1_000L);
-            LocalDateTime wallClock = LocalDateTime.ofInstant(
-                    Instant.ofEpochSecond(seconds, timestamps.nanos[index]), ZoneId.systemDefault());
-            Instant utc = wallClock.toInstant(ZoneOffset.UTC);
-            return utc.getEpochSecond() * 1_000_000L + utc.getNano() / 1_000L;
+            return seconds * 1_000_000L + timestamps.nanos[index] / 1_000L;
+        }
+
+        private static void requirePrecision(TimestampColumnVector timestamps, int index, int unit)
+                throws IOException {
+            if (timestamps.nanos[index] % unit != 0) {
+                throw new IOException("ORC timestamp precision is not supported without data loss");
+            }
         }
 
         private static byte[] bytes(BytesColumnVector vector, int row) {

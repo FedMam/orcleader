@@ -158,6 +158,9 @@ final class OrcMetadataReader {
     }
 
     private static StatsPair formatStatistics(ColumnStatistics stat) {
+        if (stat == null || stat.getNumberOfValues() == 0) {
+            return new StatsPair(null, null);
+        }
         if (stat instanceof IntegerColumnStatistics integers) {
             return new StatsPair(Long.toString(integers.getMinimum()),
                     Long.toString(integers.getMaximum()));

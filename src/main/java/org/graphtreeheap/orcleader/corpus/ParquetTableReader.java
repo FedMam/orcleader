@@ -39,12 +39,22 @@ import java.util.logging.Logger;
 public final class ParquetTableReader {
 
     private static final Logger LOG = Logger.getLogger(ParquetTableReader.class.getName());
+    private static final long DEFAULT_MAX_ROW_GROUP_BYTES = 128L * 1024 * 1024;
 
     private ParquetTableReader() {
     }
 
     public static Table read(Path path, SampleSpec sample, List<String> selectedColumns) throws IOException {
+        return read(path, sample, selectedColumns, DEFAULT_MAX_ROW_GROUP_BYTES);
+    }
+
+    /** Rejects oversized selected chunks before loading a row group into memory. */
+    public static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
+                             long maxRowGroupBytes) throws IOException {
         Objects.requireNonNull(path, "path");
+        if (maxRowGroupBytes < 1) {
+            throw new IllegalArgumentException("maxRowGroupBytes must be positive");
+        }
         Configuration conf = new Configuration();
         org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
         try (ParquetFileReader file = ParquetFileReader.open(HadoopInputFile.fromPath(hadoopPath, conf))) {
@@ -53,6 +63,9 @@ public final class ParquetTableReader {
             if (fields.isEmpty()) {
                 throw new IOException("no readable flat columns in " + path);
             }
+            MessageType projection = new MessageType(schema.getName(),
+                    fields.stream().map(field -> (Type) field.primitive()).toList());
+            file.setRequestedSchema(projection);
 
             int maxRows = sample.maxRows();
             List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
@@ -62,25 +75,41 @@ public final class ParquetTableReader {
 
             List<BlockMetaData> rowGroups = file.getRowGroups();
             Set<Integer> chosen = chooseGroups(rowGroups.size(), sample.windows());
-            MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(schema);
+            MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(projection);
 
+            List<Integer> windowStarts = new ArrayList<>();
             int sampled = 0;
             int currentGroup = 0;
             int window = 0;
             for (int groupIndex : chosen) {
+                int quota = sample.rowsPerWindow(window++, chosen.size());
+                if (quota == 0) {
+                    continue;
+                }
                 while (currentGroup < groupIndex) {
                     file.skipNextRowGroup();
                     currentGroup++;
+                }
+                long remaining = maxRowGroupBytes;
+                for (var chunk : rowGroups.get(groupIndex).getColumns()) {
+                    if (projection.containsField(chunk.getPath().toArray()[0])) {
+                        long bytes = Math.max(chunk.getTotalSize(), chunk.getTotalUncompressedSize());
+                        if (bytes < 0 || bytes > remaining) {
+                            throw new IOException("selected Parquet row group exceeds "
+                                    + maxRowGroupBytes + " byte limit: " + groupIndex);
+                        }
+                        remaining -= bytes;
+                    }
                 }
                 PageReadStore pages = file.readNextRowGroup();
                 currentGroup++;
                 if (pages == null) {
                     break;
                 }
-                RecordReader<Group> rows = columnIO.getRecordReader(pages, new GroupRecordConverter(schema));
+                RecordReader<Group> rows = columnIO.getRecordReader(pages, new GroupRecordConverter(projection));
                 long groupRows = pages.getRowCount();
-                int quota = sample.rowsPerWindow(window, chosen.size());
                 int take = (int) Math.min(quota, groupRows);
+                int windowStart = sampled;
                 for (int r = 0; r < take; r++) {
                     Group group = rows.read();
                     if (group == null) {
@@ -91,14 +120,17 @@ public final class ParquetTableReader {
                     }
                     sampled++;
                 }
-                window++;
+                if (sampled > windowStart) {
+                    windowStarts.add(windowStart);
+                }
             }
 
             List<Column> columns = new ArrayList<>(buffers.size());
             for (ColumnBuffer buffer : buffers) {
                 columns.add(buffer.toColumn(sampled));
             }
-            return Table.of(columns, file.getFooter().getBlocks().stream().mapToLong(BlockMetaData::getRowCount).sum());
+            return Table.of(columns, file.getFooter().getBlocks().stream()
+                    .mapToLong(BlockMetaData::getRowCount).sum(), windowStarts);
         }
     }
 
@@ -125,7 +157,7 @@ public final class ParquetTableReader {
                 LOG.warning("skipping column '" + type.getName() + "' of unsupported type " + primitive);
                 continue;
             }
-            fields.add(new Field(i, type.getName(), primitive, columnType));
+            fields.add(new Field(fields.size(), type.getName(), primitive, columnType));
         }
         return fields;
     }

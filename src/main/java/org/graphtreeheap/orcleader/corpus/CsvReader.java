@@ -62,6 +62,7 @@ public final class CsvReader {
         List<String> header = options.header() ? readHeader(path, options) : List.of();
 
         List<Kind> kinds = new ArrayList<>();
+        BitSet integersNotExactlyDouble = new BitSet();
         long[] rowCount = {0};
         scan(path, options, sample, windows, (fields, ignored) -> {
             while (kinds.size() < fields.size()) {
@@ -72,7 +73,15 @@ public final class CsvReader {
                 if (isNull(token, options)) {
                     continue;
                 }
-                kinds.set(i, merge(kinds.get(i), classify(token)));
+                Kind kind = classify(token);
+                if (kind == Kind.INT64) {
+                    long value = Long.parseLong(token);
+                    if (!new java.math.BigDecimal((double) value).toBigIntegerExact()
+                            .equals(java.math.BigInteger.valueOf(value))) {
+                        integersNotExactlyDouble.set(i);
+                    }
+                }
+                kinds.set(i, merge(kinds.get(i), kind));
             }
             rowCount[0]++;
         });
@@ -82,6 +91,12 @@ public final class CsvReader {
         }
         int rows = Math.toIntExact(rowCount[0]);
         int columnCount = kinds.size();
+        for (int i = integersNotExactlyDouble.nextSetBit(0); i >= 0;
+             i = integersNotExactlyDouble.nextSetBit(i + 1)) {
+            if (kinds.get(i) == Kind.DOUBLE) {
+                kinds.set(i, Kind.STRING);
+            }
+        }
 
         List<String> names = new ArrayList<>(columnCount);
         for (int i = 0; i < columnCount; i++) {
@@ -114,8 +129,14 @@ public final class CsvReader {
         }
 
         int[] row = {0};
-        scan(path, options, sample, windows, (fields, ignored) -> {
+        int[] previousWindow = {-1};
+        List<Integer> windowStarts = new ArrayList<>();
+        scan(path, options, sample, windows, (fields, window) -> {
             int r = row[0]++;
+            if (window != previousWindow[0]) {
+                windowStarts.add(r);
+                previousWindow[0] = window;
+            }
             if (r >= rows) {
                 throw new IOException("file changed between passes: " + path);
             }
@@ -162,7 +183,7 @@ public final class CsvReader {
             };
             columns.add(column);
         }
-        return Table.of(columns);
+        return Table.of(columns, -1, windowStarts);
     }
 
     private static List<String> readHeader(Path path, CsvOptions options) throws IOException {
@@ -211,7 +232,7 @@ public final class CsvReader {
                 String pending = null;
                 while (taken < quota && (line = reader.readLine()) != null) {
                     if (pending != null) {
-                        accept(pending, options, consumer);
+                        accept(pending, options, w, consumer);
                         taken++;
                         if (taken >= quota) {
                             pending = null;
@@ -221,21 +242,22 @@ public final class CsvReader {
                     pending = line;
                 }
                 if (pending != null && (lastWindow || !limited.limitReached())) {
-                    accept(pending, options, consumer);
+                    accept(pending, options, w, consumer);
                 }
             }
         }
     }
 
-    private static void accept(String rawLine, CsvOptions options, RowConsumer consumer) throws IOException {
+    private static void accept(String rawLine, CsvOptions options, int window, RowConsumer consumer)
+            throws IOException {
         String line = stripCarriageReturn(rawLine);
         if (line.isEmpty()) {
             return;
         }
-        consumer.accept(split(line, options), 0);
+        consumer.accept(split(line, options), window);
     }
 
-    private static List<String> split(String line, CsvOptions options) {
+    private static List<String> split(String line, CsvOptions options) throws IOException {
         List<String> fields = new ArrayList<>();
         StringBuilder field = new StringBuilder();
         char delimiter = options.delimiter();
@@ -261,6 +283,9 @@ public final class CsvReader {
             } else {
                 field.append(c);
             }
+        }
+        if (quoted) {
+            throw new IOException("unclosed CSV quote: multiline fields are not supported");
         }
         fields.add(field.toString());
         if (options.dropTrailingDelimiter() && line.endsWith(String.valueOf(delimiter)) && !fields.isEmpty()) {
@@ -322,9 +347,12 @@ public final class CsvReader {
         if (DATE_TOKEN.matcher(token).matches()) {
             return LocalDate.parse(token).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();
         }
-        return LocalDateTime.parse(token.replace(' ', 'T'))
-                .toInstant(ZoneOffset.UTC)
-                .toEpochMilli();
+        LocalDateTime value = LocalDateTime.parse(token.replace(' ', 'T'));
+        if (value.getNano() % 1_000_000 != 0) {
+            // The sampled model has no nanosecond type; keep finer CSV values as text.
+            throw new DateTimeParseException("timestamp exceeds millisecond precision", token, 0);
+        }
+        return value.toInstant(ZoneOffset.UTC).toEpochMilli();
     }
 
     private static Kind merge(Kind current, Kind next) {
@@ -369,6 +397,6 @@ public final class CsvReader {
 
     @FunctionalInterface
     private interface RowConsumer {
-        void accept(List<String> fields, long lineNumber) throws IOException;
+        void accept(List<String> fields, int window) throws IOException;
     }
 }

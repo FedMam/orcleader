@@ -34,8 +34,8 @@ final class FrequencySketch {
     private long randomState = 0x9e3779b97f4a7c15L;
 
     FrequencySketch(int exactLimit, int candidateCapacity, int entropyCapacity) {
-        if (exactLimit < 1) {
-            throw new IllegalArgumentException("exactLimit must be positive: " + exactLimit);
+        if (exactLimit < 0) {
+            throw new IllegalArgumentException("exactLimit must be non-negative: " + exactLimit);
         }
         this.exactLimit = exactLimit;
         this.candidateCapacity = Math.max(1, candidateCapacity);

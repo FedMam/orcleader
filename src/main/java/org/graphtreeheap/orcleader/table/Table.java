@@ -19,11 +19,24 @@ public final class Table {
     private final Map<String, Column> byName;
     private final int rowCount;
     private final long sourceRowCount;
+    private final List<Integer> windowStarts;
 
-    private Table(List<Column> columns, int rowCount, long sourceRowCount) {
+    private Table(List<Column> columns, int rowCount, long sourceRowCount, List<Integer> windowStarts) {
         this.columns = List.copyOf(columns);
         this.rowCount = rowCount;
         this.sourceRowCount = sourceRowCount;
+        this.windowStarts = List.copyOf(windowStarts);
+        if ((rowCount == 0) != windowStarts.isEmpty()
+                || (rowCount > 0 && windowStarts.get(0) != 0)) {
+            throw new IllegalArgumentException("sample windows must start at row zero");
+        }
+        int previous = -1;
+        for (int start : windowStarts) {
+            if (start <= previous || start >= rowCount) {
+                throw new IllegalArgumentException("invalid sample window start: " + start);
+            }
+            previous = start;
+        }
         Map<String, Column> index = new LinkedHashMap<>();
         for (Column column : columns) {
             if (column.size() != rowCount) {
@@ -42,7 +55,7 @@ public final class Table {
         if (columns.isEmpty()) {
             throw new IllegalArgumentException("table has no columns");
         }
-        return new Table(columns, columns.get(0).size(), -1);
+        return of(columns, -1);
     }
 
     public static Table of(List<Column> columns, long sourceRowCount) {
@@ -50,7 +63,26 @@ public final class Table {
         if (columns.isEmpty()) {
             throw new IllegalArgumentException("table has no columns");
         }
-        return new Table(columns, columns.get(0).size(), sourceRowCount);
+        int rows = columns.get(0).size();
+        return new Table(columns, rows, sourceRowCount, rows == 0 ? List.of() : List.of(0));
+    }
+
+    public static Table of(List<Column> columns, long sourceRowCount, List<Integer> windowStarts) {
+        if (columns.isEmpty()) {
+            throw new IllegalArgumentException("table has no columns");
+        }
+        return new Table(columns, columns.get(0).size(), sourceRowCount, windowStarts);
+    }
+
+    /** Starting sample-row indexes of independently read contiguous windows. */
+    public List<Integer> windowStarts() {
+        return windowStarts;
+    }
+
+    public Table window(int index) {
+        int start = windowStarts.get(index);
+        int end = index + 1 < windowStarts.size() ? windowStarts.get(index + 1) : rowCount;
+        return of(columns.stream().map(column -> column.slice(start, end)).toList(), sourceRowCount);
     }
 
     public List<Column> columns() {
@@ -82,6 +114,6 @@ public final class Table {
         for (String name : names) {
             selected.add(column(name));
         }
-        return new Table(selected, rowCount, sourceRowCount);
+        return new Table(selected, rowCount, sourceRowCount, windowStarts);
     }
 }

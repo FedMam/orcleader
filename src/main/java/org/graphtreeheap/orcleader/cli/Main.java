@@ -75,9 +75,12 @@ public final class Main {
         List<String> columns = List.of();
         List<Format> formats = List.of(Format.PARQUET, Format.ORC);
         List<CodecSpec> parquetCodecs = defaultParquetCodecs();
-        List<OrcCandidate> orcCandidates = defaultOrcCandidates();
+        List<String> orcCodecs = List.of("NONE", "SNAPPY", "ZLIB", "ZSTD", "LZ4");
+        List<String> orcStrategies = List.of("SPEED", "COMPRESSION");
         boolean verify = true;
-        CsvOptions csvOptions = null;
+        Character csvDelimiter = null;
+        boolean csvHeader = false;
+        boolean keepEmpty = false;
 
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
@@ -92,15 +95,12 @@ public final class Main {
                         .map(Format::parse).toList();
                 case "--codecs" -> parquetCodecs = split(requireValue(args, ++i, arg)).stream()
                         .map(CodecSpec::parse).toList();
-                case "--orc-codecs" -> orcCandidates = orcCandidates(
-                        split(requireValue(args, ++i, arg)));
-                case "--orc-strategies" -> orcCandidates = strategies(
-                        split(requireValue(args, ++i, arg)));
+                case "--orc-codecs" -> orcCodecs = split(requireValue(args, ++i, arg));
+                case "--orc-strategies" -> orcStrategies = split(requireValue(args, ++i, arg));
                 case "--no-verify" -> verify = false;
-                case "--csv-header" -> csvOptions = csvOptions(true, ',');
-                case "--csv-delimiter" -> csvOptions = csvOptions(
-                        csvOptions != null && csvOptions.header(), delimiter(requireValue(args, ++i, arg)));
-                case "--keep-empty" -> csvOptions = keepEmpty(csvOptions);
+                case "--csv-header" -> csvHeader = true;
+                case "--csv-delimiter" -> csvDelimiter = delimiter(requireValue(args, ++i, arg));
+                case "--keep-empty" -> keepEmpty = true;
                 case "--help", "-h" -> {
                     printUsage(System.out);
                     return 0;
@@ -112,25 +112,22 @@ public final class Main {
         if (inputs.isEmpty()) {
             throw new IllegalArgumentException("--input is required");
         }
+        List<OrcCandidate> orcCandidates = orcCandidates(orcCodecs, orcStrategies);
         Files.createDirectories(tempDir);
-        HarnessConfig config = new HarnessConfig(
-                new SampleSpec(sampleRows, windows),
-                formats,
-                parquetCodecs,
-                orcCandidates,
-                columns,
-                tempDir,
-                csvOptions,
-                verify);
-
-        List<MatrixRow> rows = new MatrixRunner(config).run(inputs);
+        List<MatrixRow> rows = new ArrayList<>();
+        for (Path input : inputs) {
+            HarnessConfig config = new HarnessConfig(
+                    new SampleSpec(sampleRows, windows), formats, parquetCodecs, orcCandidates,
+                    columns, tempDir, csvOptions(input, csvDelimiter, csvHeader, keepEmpty), verify);
+            rows.addAll(new MatrixRunner(config).run(List.of(input)));
+        }
         MatrixOutput.write(rows, outputDir);
         System.out.println();
         System.out.print(MatrixOutput.summary(rows));
         System.out.println("wrote " + outputDir.resolve("matrix.csv")
                 + ", " + outputDir.resolve("matrix.json")
                 + ", " + outputDir.resolve("summary.txt"));
-        return rows.stream().anyMatch(MatrixRow::ok) ? 0 : 1;
+        return !rows.isEmpty() && rows.stream().allMatch(MatrixRow::ok) ? 0 : 1;
     }
 
     private static int runAnalyze(String[] args) throws IOException {
@@ -144,7 +141,9 @@ public final class Main {
         int maxExactDistinct = ProfilerConfig.DEFAULT_MAX_EXACT_DISTINCT;
         int maxExactTotal = ProfilerConfig.DEFAULT_MAX_EXACT_TOTAL;
         List<String> columns = List.of();
-        CsvOptions csvOptions = null;
+        Character csvDelimiter = null;
+        boolean csvHeader = false;
+        boolean keepEmpty = false;
 
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
@@ -161,11 +160,9 @@ public final class Main {
                         maxExactDistinct = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--max-exact-total" ->
                         maxExactTotal = Integer.parseInt(requireValue(args, ++i, arg));
-                case "--csv-header" -> csvOptions = csvOptions(true, ',');
-                case "--csv-delimiter" -> csvOptions = csvOptions(
-                        csvOptions != null && csvOptions.header(),
-                        delimiter(requireValue(args, ++i, arg)));
-                case "--keep-empty" -> csvOptions = keepEmpty(csvOptions);
+                case "--csv-header" -> csvHeader = true;
+                case "--csv-delimiter" -> csvDelimiter = delimiter(requireValue(args, ++i, arg));
+                case "--keep-empty" -> keepEmpty = true;
                 case "--help", "-h" -> {
                     printUsage(System.out);
                     return 0;
@@ -183,11 +180,10 @@ public final class Main {
 
         ProfilerConfig profilerConfig = new ProfilerConfig(
                 topK, windowSize, maxExactDistinct, maxExactTotal);
-        AnalyzeConfig config = new AnalyzeConfig(
-                new SampleSpec(sampleRows, windows), columns, csvOptions, profilerConfig);
-        ProfileRunner runner = new ProfileRunner(config);
-
         for (Path input : inputs) {
+            AnalyzeConfig config = new AnalyzeConfig(new SampleSpec(sampleRows, windows), columns,
+                    csvOptions(input, csvDelimiter, csvHeader, keepEmpty), profilerConfig);
+            ProfileRunner runner = new ProfileRunner(config);
             System.out.println("analyzing " + input);
             TableProfile profile = runner.run(input);
             System.out.println();
@@ -203,16 +199,13 @@ public final class Main {
         return 0;
     }
 
-    private static CsvOptions csvOptions(boolean header, char delimiter) {
-        return new CsvOptions(delimiter, header, true, delimiter == '|');
-    }
-
-    private static CsvOptions keepEmpty(CsvOptions current) {
-        if (current == null) {
-            return new CsvOptions(',', false, false, false);
-        }
-        return new CsvOptions(current.delimiter(), current.header(), false,
-                current.dropTrailingDelimiter());
+    private static CsvOptions csvOptions(Path input, Character delimiter,
+                                         boolean header, boolean keepEmpty) {
+        CsvOptions defaults = CsvOptions.forPath(input);
+        char resolvedDelimiter = delimiter == null ? defaults.delimiter() : delimiter;
+        return new CsvOptions(resolvedDelimiter, header || defaults.header(),
+                !keepEmpty && defaults.emptyAsNull(),
+                delimiter == null ? defaults.dropTrailingDelimiter() : resolvedDelimiter == '|');
     }
 
     private static char delimiter(String text) {
@@ -248,49 +241,22 @@ public final class Main {
                 .map(CodecSpec::parse).toList();
     }
 
-    private static List<OrcCandidate> defaultOrcCandidates() {
-        List<OrcCandidate> candidates = new ArrayList<>();
-        for (String codec : List.of("NONE", "SNAPPY", "ZLIB", "ZSTD", "LZ4")) {
-            candidates.addAll(orcCandidates(CompressionKind.valueOf(codec)));
-        }
-        return candidates;
-    }
-
-    private static List<OrcCandidate> orcCandidates(List<String> codecs) {
-        List<OrcCandidate> candidates = new ArrayList<>();
-        for (String codec : codecs) {
-            CompressionKind kind;
-            try {
-                kind = CompressionKind.valueOf(codec.toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("unknown ORC codec: " + codec
-                        + " (known: NONE, SNAPPY, ZLIB, ZSTD, LZ4)", e);
-            }
-            candidates.addAll(orcCandidates(kind));
-        }
-        return candidates;
-    }
-
-    private static List<OrcCandidate> orcCandidates(CompressionKind kind) {
-        List<OrcCandidate> candidates = new ArrayList<>();
-        candidates.add(new OrcCandidate(kind, OrcFile.EncodingStrategy.SPEED,
-                OrcFile.CompressionStrategy.SPEED));
-        // With NONE the compression strategy cannot change the bytes.
-        if (kind != CompressionKind.NONE) {
-            candidates.add(new OrcCandidate(kind, OrcFile.EncodingStrategy.SPEED,
-                    OrcFile.CompressionStrategy.COMPRESSION));
-        }
-        return candidates;
-    }
-
-    private static List<OrcCandidate> strategies(List<String> strategies) {
+    private static List<OrcCandidate> orcCandidates(List<String> codecs, List<String> strategies) {
         List<OrcFile.CompressionStrategy> parsed = strategies.stream()
                 .map(value -> OrcFile.CompressionStrategy.valueOf(value.toUpperCase(Locale.ROOT)))
-                .toList();
+                .distinct().toList();
+        if (codecs.isEmpty() || parsed.isEmpty()) {
+            throw new IllegalArgumentException("ORC codecs and strategies must not be empty");
+        }
         List<OrcCandidate> candidates = new ArrayList<>();
-        for (OrcCandidate candidate : defaultOrcCandidates()) {
-            if (parsed.contains(candidate.compressionStrategy())) {
-                candidates.add(candidate);
+        for (String codec : codecs.stream().distinct().toList()) {
+            CompressionKind kind = CompressionKind.valueOf(codec.toUpperCase(Locale.ROOT));
+            for (OrcFile.CompressionStrategy strategy : parsed) {
+                candidates.add(new OrcCandidate(kind, OrcFile.EncodingStrategy.SPEED, strategy));
+                // Compression strategy cannot change bytes without compression.
+                if (kind == CompressionKind.NONE) {
+                    break;
+                }
             }
         }
         return candidates;
@@ -308,6 +274,8 @@ public final class Main {
                   .parquet, .orc, .csv, .tbl, .dat, .tsv, .txt
                   CSV/TPC files are type-inferred from the sample; header and
                   delimiter are inferred from the extension and can be overridden.
+                  Parquet reads reject selected chunks above 128 MiB per row group
+                  before loading them; the Java reader overload accepts another limit.
 
                 analyze — metadata reader + column profiler (M1):
                   -i, --input <file>        file to analyze (repeatable)
@@ -342,8 +310,10 @@ public final class Main {
                       --no-verify           skip round-trip decoding
 
                 Outputs:
-                  analyze: <name>.json and <name>.txt per input
+                  analyze: <name>-<source-id>.json and .txt per input
                   matrix:  matrix.csv, matrix.json, summary.txt
+                           candidates are measured per contiguous sample window;
+                           sample_window (CSV) / sampleWindow (JSON) identifies it
                 """);
     }
 }

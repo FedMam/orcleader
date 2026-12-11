@@ -87,19 +87,19 @@ public final class ParquetColumnWriter {
         long writeNanos = System.nanoTime() - start;
 
         byte[] bytes = output.toByteArray();
-        long encodedBytes;
-        long compressedBytes;
+        long uncompressedColumnChunkBytes;
+        long compressedColumnChunkBytes;
         String encodings;
         try (ParquetFileReader reader = ParquetFileReader.open(new InMemoryInputFile(bytes))) {
             ColumnChunkMetaData chunk = reader.getFooter().getBlocks().get(0).getColumns().get(0);
-            encodedBytes = chunk.getTotalUncompressedSize();
-            compressedBytes = chunk.getTotalSize();
+            uncompressedColumnChunkBytes = chunk.getTotalUncompressedSize();
+            compressedColumnChunkBytes = chunk.getTotalSize();
             encodings = chunk.getEncodings().stream().map(Enum::name).sorted().collect(Collectors.joining("+"));
         }
-        return new ParquetWriteResult(bytes, encodedBytes, compressedBytes, writeNanos, encodings);
+        return new ParquetWriteResult(bytes, uncompressedColumnChunkBytes, compressedColumnChunkBytes, writeNanos, encodings);
     }
 
-    private static void writeValue(ColumnWriter writer, Column column, int row) {
+    static void writeValue(ColumnWriter writer, Column column, int row) {
         if (column.isNull(row)) {
             writer.writeNull(0, 0);
             return;

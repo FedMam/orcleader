@@ -57,6 +57,7 @@ public final class Main {
         }
         return switch (args[0]) {
             case "matrix" -> runMatrix(args);
+            case "oracle" -> runOracle(args);
             case "analyze" -> runAnalyze(args);
             default -> {
                 System.err.println("unknown command: " + args[0]);
@@ -78,6 +79,7 @@ public final class Main {
         List<String> orcCodecs = List.of("NONE", "SNAPPY", "ZLIB", "ZSTD", "LZ4");
         List<String> orcStrategies = List.of("SPEED", "COMPRESSION");
         boolean verify = true;
+        int warmups = 1, repetitions = 3;
         Character csvDelimiter = null;
         boolean csvHeader = false;
         boolean keepEmpty = false;
@@ -97,6 +99,8 @@ public final class Main {
                         .map(CodecSpec::parse).toList();
                 case "--orc-codecs" -> orcCodecs = split(requireValue(args, ++i, arg));
                 case "--orc-strategies" -> orcStrategies = split(requireValue(args, ++i, arg));
+                case "--warmups" -> warmups = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--repetitions" -> repetitions = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--no-verify" -> verify = false;
                 case "--csv-header" -> csvHeader = true;
                 case "--csv-delimiter" -> csvDelimiter = delimiter(requireValue(args, ++i, arg));
@@ -118,10 +122,28 @@ public final class Main {
         for (Path input : inputs) {
             HarnessConfig config = new HarnessConfig(
                     new SampleSpec(sampleRows, windows), formats, parquetCodecs, orcCandidates,
-                    columns, tempDir, csvOptions(input, csvDelimiter, csvHeader, keepEmpty), verify);
+                    columns, tempDir, csvOptions(input, csvDelimiter, csvHeader, keepEmpty), verify,
+                    new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions));
             rows.addAll(new MatrixRunner(config).run(List.of(input)));
         }
         MatrixOutput.write(rows, outputDir);
+        var provenance = new java.util.LinkedHashMap<String, Object>();
+        provenance.put("measurementScope", "one-column-contiguous-sample-window");
+        provenance.put("environment", org.graphtreeheap.orcleader.bench.RunMetadata.environment());
+        provenance.put("timing", new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions).toMap());
+        provenance.put("sample", java.util.Map.of("maxRows", sampleRows, "windows", windows, "columns", columns));
+        var sources = new ArrayList<Object>();
+        for (Path input : inputs) sources.add(org.graphtreeheap.orcleader.bench.RunMetadata.source(input));
+        provenance.put("sources", sources);
+        provenance.put("formats", formats);
+        provenance.put("parquetCodecs", parquetCodecs.stream().map(Object::toString).toList());
+        provenance.put("orcCandidates", orcCandidates.stream().map(Object::toString).toList());
+        var csvSettings = new ArrayList<String>();
+        for (Path input : inputs) csvSettings.add(csvOptions(input, csvDelimiter, csvHeader, keepEmpty).toString());
+        provenance.put("csvOptions", csvSettings);
+        provenance.put("sizeSemantics", "fileBytes includes all overhead; column chunk metrics include page headers and levels; -1 means unavailable");
+        provenance.put("dictionaryStrategy", "RLE_DICTIONARY requests adaptive dictionary with PLAIN fallback; inspect actualEncodings");
+        Files.writeString(outputDir.resolve("run.json"), org.graphtreeheap.orcleader.report.Json.pretty(provenance));
         System.out.println();
         System.out.print(MatrixOutput.summary(rows));
         System.out.println("wrote " + outputDir.resolve("matrix.csv")
@@ -130,12 +152,63 @@ public final class Main {
         return !rows.isEmpty() && rows.stream().allMatch(MatrixRow::ok) ? 0 : 1;
     }
 
+    private static int runOracle(String[] args) throws IOException {
+        Path input = null;
+        Path out = Path.of("target", "oracle.json");
+        Path scratch = Path.of("target", "oracle-tmp");
+        var defaults = org.graphtreeheap.orcleader.bench.OracleRunner.Config.defaults();
+        int maxRows = defaults.maxRows(), maxCandidates = defaults.maxCandidates();
+        long maxBytes = defaults.maxPayloadBytes(), maxMillis = defaults.maxMillis();
+        int warmups = defaults.timing().warmups(), repetitions = defaults.timing().repetitions();
+        Character csvDelimiter = null;
+        boolean csvHeader = false, keepEmpty = false;
+        for (int i = 1; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "--input", "-i" -> {
+                    if (input != null) throw new IllegalArgumentException("oracle accepts one input");
+                    input = Path.of(requireValue(args, ++i, arg));
+                }
+                case "--out", "-o" -> out = Path.of(requireValue(args, ++i, arg));
+                case "--temp-dir" -> scratch = Path.of(requireValue(args, ++i, arg));
+                case "--max-rows" -> maxRows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-payload-bytes" -> maxBytes = Long.parseLong(requireValue(args, ++i, arg));
+                case "--max-candidates" -> maxCandidates = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-millis" -> maxMillis = Long.parseLong(requireValue(args, ++i, arg));
+                case "--warmups" -> warmups = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--repetitions" -> repetitions = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--csv-header" -> csvHeader = true;
+                case "--csv-delimiter" -> csvDelimiter = delimiter(requireValue(args, ++i, arg));
+                case "--keep-empty" -> keepEmpty = true;
+                case "--help", "-h" -> { printUsage(System.out); return 0; }
+                default -> throw new IllegalArgumentException("unknown oracle option: " + arg);
+            }
+        }
+        if (input == null) throw new IllegalArgumentException("--input is required");
+        var config = new org.graphtreeheap.orcleader.bench.OracleRunner.Config(defaults.parquetCodecs(),
+                defaults.orcCandidates(), defaults.layouts(),
+                new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions),
+                maxRows, maxBytes, maxCandidates, maxMillis);
+        var report = new org.graphtreeheap.orcleader.bench.OracleRunner(config).run(input,
+                csvOptions(input, csvDelimiter, csvHeader, keepEmpty), scratch);
+        Files.createDirectories(out.toAbsolutePath().getParent());
+        Files.writeString(out, org.graphtreeheap.orcleader.report.Json.pretty(report));
+        System.out.println("wrote " + out);
+        boolean complete = ((List<?>) report.get("formats")).stream()
+                .allMatch(value -> Boolean.TRUE.equals(((java.util.Map<?, ?>) value).get("complete")));
+        System.out.println(complete ? "complete whole-file oracle" : "partial search; see stopReason and candidate failures");
+        return complete ? 0 : 1;
+    }
+
     private static int runAnalyze(String[] args) throws IOException {
         List<Path> inputs = new ArrayList<>();
         Path outputDir = Path.of("target", "analyze");
         Path jsonFile = null;
         int sampleRows = 20_000;
         int windows = 4;
+        boolean fullScan = false;
+        int scanEntries = 1_000_000;
+        long scanKeyBytes = 32L * 1024 * 1024;
         int topK = ProfilerConfig.DEFAULT_TOP_K;
         int windowSize = ProfilerConfig.DEFAULT_WINDOW_SIZE;
         int maxExactDistinct = ProfilerConfig.DEFAULT_MAX_EXACT_DISTINCT;
@@ -154,6 +227,9 @@ public final class Main {
                 case "--sample-rows" -> sampleRows = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--windows" -> windows = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--columns" -> columns = split(requireValue(args, ++i, arg));
+                case "--full-scan" -> fullScan = true;
+                case "--scan-max-entries" -> scanEntries = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--scan-max-key-bytes" -> scanKeyBytes = Long.parseLong(requireValue(args, ++i, arg));
                 case "--top-k" -> topK = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--window-size" -> windowSize = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--max-exact-distinct" ->
@@ -185,7 +261,7 @@ public final class Main {
                     csvOptions(input, csvDelimiter, csvHeader, keepEmpty), profilerConfig);
             ProfileRunner runner = new ProfileRunner(config);
             System.out.println("analyzing " + input);
-            TableProfile profile = runner.run(input);
+            TableProfile profile = runner.run(input, fullScan, scanEntries, scanKeyBytes);
             System.out.println();
             System.out.print(ProfileOutput.renderText(profile));
             if (jsonFile != null) {
@@ -269,6 +345,19 @@ public final class Main {
                 Usage:
                   orcleader analyze --input <file> [--input <file> ...] [options]
                   orcleader matrix  --input <file> [--input <file> ...] [options]
+                  orcleader oracle  --input <small-file> --out <report.json> [options]
+
+                oracle — exhaustive finite whole-table measurements (Parquet and ORC):
+                      --max-rows <n>          reject larger inputs (default 4096)
+                      --max-payload-bytes <n> input payload budget (default 67108864)
+                      --max-candidates <n>    search cap per format (default 1024)
+                      --max-millis <n>        soft deadline per format (default 120000)
+                      --warmups <n>          default 1
+                      --repetitions <n>      default 3
+                      --temp-dir <dir>       scratch files (default target/oracle-tmp)
+                      CSV delimiter/header/empty options are shared with analyze.
+                      Candidate space and layouts are declared in every report.
+                      Incomplete search reports bestMeasuredBytes, never oracleBytes.
 
                 Inputs:
                   .parquet, .orc, .csv, .tbl, .dat, .tsv, .txt
@@ -284,6 +373,9 @@ public final class Main {
                       --sample-rows <n>     rows sampled per file (default 20000)
                       --windows <n>         contiguous sample windows (default 4)
                       --columns <a,b,c>     only these columns
+                      --full-scan           full-source cardinality and dictionary growth
+                      --scan-max-entries <n> total exact entries (default 1000000)
+                      --scan-max-key-bytes <n> retained key bytes (default 33554432)
                       --top-k <n>           frequent values/deltas per column (default 5)
                       --window-size <n>     rows per local-sortedness window (default 1024)
                       --max-exact-distinct <n> per-column exact cardinality cap
@@ -307,6 +399,8 @@ public final class Main {
                       --csv-header          first CSV line is a header
                       --csv-delimiter <c>   "," "|" "\\t" or literal character
                       --keep-empty          empty CSV field is an empty string, not NULL
+                      --warmups <n>         default 1
+                      --repetitions <n>     default 3, median timing
                       --no-verify           skip round-trip decoding
 
                 Outputs:

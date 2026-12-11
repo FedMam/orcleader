@@ -4,8 +4,8 @@ package org.graphtreeheap.orcleader.bench;
  * One cell of the ground-truth matrix: one contiguous sample window of one column written with one candidate.
  *
  * @param fileBytes      exact bytes of the written file (counting stream)
- * @param encodedBytes   uncompressed column chunk bytes, or -1 when unavailable
- * @param compressedBytes compressed column chunk bytes, or -1 when unavailable
+ * @param uncompressedColumnChunkBytes   uncompressed column chunk bytes, or -1 when unavailable
+ * @param compressedColumnChunkBytes compressed column chunk bytes, or -1 when unavailable
  * @param actualEncodings encodings Parquet actually emitted (dictionary can fall back)
  * @param status         "ok", "unverified" or "error: ..."
  */
@@ -19,8 +19,8 @@ public record MatrixRow(String corpus,
                         long rows,
                         long sourceRows,
                         long fileBytes,
-                        long encodedBytes,
-                        long compressedBytes,
+                        long uncompressedColumnChunkBytes,
+                        long compressedColumnChunkBytes,
                         long writeNanos,
                         long readNanos,
                         boolean verified,

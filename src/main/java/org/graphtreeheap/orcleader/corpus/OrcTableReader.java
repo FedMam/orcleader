@@ -47,106 +47,134 @@ public final class OrcTableReader {
     }
 
     public static Table read(Path path, SampleSpec sample, List<String> selectedColumns) throws IOException {
+        return read(path, sample, selectedColumns, null);
+    }
+
+    public static void scan(Path path, List<String> columns, TableConsumer sink) throws IOException {
+        read(path, new SampleSpec(1024, 1), columns, Objects.requireNonNull(sink));
+    }
+
+    private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
+                              TableConsumer sink) throws IOException {
         Objects.requireNonNull(path, "path");
         Configuration conf = new Configuration();
         org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
-        Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf).useUTCTimestamp(true));
-        TypeDescription schema = reader.getSchema();
-        List<TypeDescription> children = schema.getChildren();
-        if (children == null || children.isEmpty()) {
-            throw new IOException("ORC file has no columns: " + path);
-        }
-
-        Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
-                ? null : new LinkedHashSet<>(selectedColumns);
-        boolean millisecondTimestamps = usesMillisecondTimestamps(reader);
-        List<Field> fields = new ArrayList<>();
-        boolean[] included = new boolean[schema.getMaximumId() + 1];
-        included[schema.getId()] = true;
-        List<String> fieldNames = schema.getFieldNames();
-        for (int i = 0; i < children.size(); i++) {
-            TypeDescription field = children.get(i);
-            String name = fieldNames.get(i);
-            if (wanted != null && !wanted.contains(name)) {
-                continue;
+        try (Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf).useUTCTimestamp(true))) {
+            TypeDescription schema = reader.getSchema();
+            List<TypeDescription> children = schema.getChildren();
+            if (children == null || children.isEmpty()) {
+                throw new IOException("ORC file has no columns: " + path);
             }
-            ColumnType type = mapType(field);
-            if (type != null && type.isTimestamp() && millisecondTimestamps) {
-                type = ColumnType.timestampMillis();
-            }
-            if (type == null) {
-                LOG.warning("skipping ORC column '" + name
-                        + "' of unsupported type " + field.getCategory());
-                continue;
-            }
-            fields.add(new Field(i, name, type));
-            included[field.getId()] = true;
-        }
-        if (fields.isEmpty()) {
-            throw new IOException("no readable flat columns in " + path);
-        }
 
-        long totalRows = reader.getNumberOfRows();
-        if (totalRows == 0) {
-            throw new IOException("ORC file has no rows: " + path);
-        }
-        int windows = (int) Math.min(sample.windows(), Math.max(1, totalRows));
-        List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
-        for (Field field : fields) {
-            buffers.add(new ColumnBuffer(field, sample.maxRows()));
-        }
-
-        List<Integer> windowStarts = new ArrayList<>();
-        int sampled = 0;
-        long nextRow = 0;
-        try (RecordReader rows = reader.rows(reader.options().include(included))) {
-            for (int w = 0; w < windows; w++) {
-                int quota = sample.rowsPerWindow(w, windows);
-                if (quota == 0) {
+            Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
+                    ? null : new LinkedHashSet<>(selectedColumns);
+            boolean millisecondTimestamps = usesMillisecondTimestamps(reader);
+            List<Field> fields = new ArrayList<>();
+            boolean[] included = new boolean[schema.getMaximumId() + 1];
+            included[schema.getId()] = true;
+            List<String> fieldNames = schema.getFieldNames();
+            for (int i = 0; i < children.size(); i++) {
+                TypeDescription field = children.get(i);
+                String name = fieldNames.get(i);
+                if (wanted != null && !wanted.contains(name)) {
                     continue;
                 }
-                // Spread the window over the file, but never start before the
-                // previous window ended: when the sample covers the whole file
-                // the spread positions alone would overlap.
-                long start = Math.max(totalRows * w / windows, nextRow);
-                if (start >= totalRows) {
-                    break;
+                ColumnType type = mapType(field);
+                if (type != null && type.isTimestamp() && (millisecondTimestamps || usesMillisecondTimestamps(reader, TIMESTAMP_UNIT_KEY + "." + name))) {
+                    type = ColumnType.timestampMillis();
                 }
-                rows.seekToRow(start);
-                VectorizedRowBatch batch = schema.createRowBatch();
-                int windowStart = sampled;
-                int taken = 0;
-                while (taken < quota && rows.nextBatch(batch)) {
-                    int rowCount = Math.min(batch.size, quota - taken);
-                    for (int r = 0; r < rowCount; r++) {
-                        for (ColumnBuffer buffer : buffers) {
-                            // `sampled` is the destination row in our own arrays;
-                            // `r` is the row inside the current ORC batch.
-                            buffer.set(sampled, r, batch);
-                        }
-                        sampled++;
+                if (type == null) {
+                    LOG.warning("skipping ORC column '" + name
+                            + "' of unsupported type " + field.getCategory());
+                    continue;
+                }
+                fields.add(new Field(i, name, type));
+                included[field.getId()] = true;
+            }
+            if (fields.isEmpty()) {
+                throw new IOException("no readable flat columns in " + path);
+            }
+
+            long totalRows = reader.getNumberOfRows();
+            if (totalRows == 0) {
+                throw new IOException("ORC file has no rows: " + path);
+            }
+            int windows = (int) Math.min(sample.windows(), Math.max(1, totalRows));
+            List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
+            for (Field field : fields) {
+                buffers.add(new ColumnBuffer(field, sample.maxRows()));
+            }
+
+            List<Integer> windowStarts = new ArrayList<>();
+            List<org.graphtreeheap.orcleader.table.SampleWindow> positions = new ArrayList<>();
+            int sampled = 0;
+            long nextRow = 0;
+            try (RecordReader rows = reader.rows(reader.options().include(included))) {
+                for (int w = 0; w < windows; w++) {
+                    long quota = sink == null ? sample.rowsPerWindow(w, windows) : totalRows;
+                    if (quota == 0) {
+                        continue;
                     }
-                    taken += rowCount;
-                }
-                nextRow = start + taken;
-                if (sampled > windowStart) {
-                    windowStarts.add(windowStart);
+                    // Spread the window over the file, but never start before the
+                    // previous window ended: when the sample covers the whole file
+                    // the spread positions alone would overlap.
+                    long start = Math.max(totalRows * w / windows, nextRow);
+                    if (start >= totalRows) {
+                        break;
+                    }
+                    rows.seekToRow(start);
+                    VectorizedRowBatch batch = schema.createRowBatch();
+                    int windowStart = sampled;
+                    long taken = 0;
+                    while (taken < quota && rows.nextBatch(batch)) {
+                        int rowCount = (int) Math.min(batch.size, quota - taken);
+                        for (int r = 0; r < rowCount; r++) {
+                            for (ColumnBuffer buffer : buffers) {
+                                // `sampled` is the destination row in our own arrays;
+                                // `r` is the row inside the current ORC batch.
+                                buffer.set(sampled, r, batch);
+                            }
+                            sampled++;
+                            if (sink != null && sampled == sample.maxRows()) {
+                                List<Column> chunk = new ArrayList<>();
+                                for (ColumnBuffer buffer : buffers) chunk.add(buffer.toColumn(sampled));
+                                sink.accept(Table.of(chunk));
+                                sampled = 0;
+                                for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                            }
+                        }
+                        taken += rowCount;
+                    }
+                    nextRow = start + taken;
+                    if (sink == null && sampled > windowStart) {
+                        windowStarts.add(windowStart);
+                        positions.add(new org.graphtreeheap.orcleader.table.SampleWindow(windowStart,
+                                sampled - windowStart, start, -1, -1, "orc-row-offset"));
+                    }
                 }
             }
-        }
 
-        List<Column> columns = new ArrayList<>(buffers.size());
-        for (ColumnBuffer buffer : buffers) {
-            columns.add(buffer.toColumn(sampled));
+            List<Column> columns = new ArrayList<>(buffers.size());
+            for (ColumnBuffer buffer : buffers) {
+                columns.add(buffer.toColumn(sampled));
+            }
+            if (sink != null) {
+                if (sampled > 0) sink.accept(Table.of(columns));
+                return null;
+            }
+            return Table.of(columns, totalRows, windowStarts).withSampleWindows(positions);
         }
-        return Table.of(columns, totalRows, windowStarts);
     }
 
     private static boolean usesMillisecondTimestamps(Reader reader) {
-        if (!reader.hasMetadataValue(TIMESTAMP_UNIT_KEY)) {
+        return usesMillisecondTimestamps(reader, TIMESTAMP_UNIT_KEY);
+    }
+
+    private static boolean usesMillisecondTimestamps(Reader reader, String key) {
+        if (!reader.hasMetadataValue(key)) {
             return false;
         }
-        ByteBuffer value = reader.getMetadataValue(TIMESTAMP_UNIT_KEY).duplicate();
+        ByteBuffer value = reader.getMetadataValue(key).duplicate();
         String unit = StandardCharsets.UTF_8.decode(value).toString();
         return "millis".equalsIgnoreCase(unit);
     }

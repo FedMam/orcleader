@@ -62,6 +62,38 @@ public final class Column {
         return new Column(name, type, values.length, nulls, values);
     }
 
+    /** Concatenates bounded batches without boxing their primitive values. */
+    public static Column concatenate(java.util.List<Column> columns) {
+        Column first = columns.get(0);
+        int size = 0;
+        for (Column column : columns) {
+            if (!first.name.equals(column.name) || !first.type.equals(column.type)) {
+                throw new IllegalArgumentException("batch schema changed");
+            }
+            size = Math.addExact(size, column.size);
+        }
+        Object values = java.lang.reflect.Array.newInstance(first.values.getClass().getComponentType(), size);
+        BitSet nulls = new BitSet(size);
+        int offset = 0;
+        for (Column column : columns) {
+            System.arraycopy(column.values, 0, values, offset, column.size);
+            for (int row = column.nulls.nextSetBit(0); row >= 0; row = column.nulls.nextSetBit(row + 1)) {
+                nulls.set(offset + row);
+            }
+            offset += column.size;
+        }
+        return new Column(first.name, first.type, size, nulls, values);
+    }
+
+    /** Conservative payload/accounting estimate for bounded small-table experiments. */
+    public long retainedBytes() {
+        long bytes = 64L + size * 16L;
+        if (values instanceof byte[][] arrays) for (byte[] value : arrays) {
+            if (value != null) bytes = Math.addExact(bytes, 24L + value.length);
+        }
+        return bytes;
+    }
+
     private static void requireKind(ColumnType type, ColumnType.Kind... allowed) {
         for (ColumnType.Kind kind : allowed) {
             if (type.kind() == kind) {

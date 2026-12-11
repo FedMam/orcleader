@@ -15,11 +15,8 @@ import org.apache.hadoop.hive.serde2.io.HiveDecimalWritable;
 import org.apache.orc.CompressionKind;
 import org.apache.orc.OrcConf;
 import org.apache.orc.OrcFile;
-import org.apache.orc.PhysicalWriter;
 import org.apache.orc.TypeDescription;
 import org.apache.orc.Writer;
-import org.apache.orc.impl.PhysicalFsWriter;
-import org.apache.orc.impl.writer.WriterEncryptionVariant;
 import org.graphtreeheap.orcleader.corpus.OrcTableReader;
 import org.graphtreeheap.orcleader.table.Column;
 import org.graphtreeheap.orcleader.table.ColumnType;
@@ -60,7 +57,7 @@ public final class OrcColumnWriter {
         CountingOutputStream counter = new CountingOutputStream(
                 new BufferedOutputStream(Files.newOutputStream(file), 64 * 1024));
         FSDataOutputStream stream = new FSDataOutputStream(counter, new FileSystem.Statistics("orcleader"));
-        options.physicalWriter(new PhysicalFsWriter(stream, options, new WriterEncryptionVariant[0]));
+        options.physicalWriter(new OrcPhysicalWriter(stream, options));
 
         long start = System.nanoTime();
         try (Writer writer = OrcFile.createWriter(
@@ -103,12 +100,12 @@ public final class OrcColumnWriter {
             case STRING -> TypeDescription.createString();
             case BINARY -> TypeDescription.createBinary();
             case DECIMAL -> TypeDescription.createDecimal()
-                    .withPrecision(type.precision())
-                    .withScale(type.scale());
+                    .withScale(type.scale())
+                    .withPrecision(type.precision());
         };
     }
 
-    private static ColumnVector vectorFor(Column column, int capacity) {
+    static ColumnVector vectorFor(Column column, int capacity) {
         return switch (column.type().kind()) {
             case BOOLEAN, INT32, INT64, DATE -> new LongColumnVector(capacity);
             case TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> new TimestampColumnVector(capacity);
@@ -119,7 +116,7 @@ public final class OrcColumnWriter {
         };
     }
 
-    private static void fill(Column column, ColumnVector vector, int offset, int count) {
+    static void fill(Column column, ColumnVector vector, int offset, int count) {
         if (column.hasNulls()) {
             vector.noNulls = false;
         }

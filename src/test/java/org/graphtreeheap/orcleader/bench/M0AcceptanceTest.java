@@ -66,7 +66,7 @@ class M0AcceptanceTest {
         assertTrue(Files.size(out.resolve("matrix.csv")) > 0);
         assertTrue(Files.size(out.resolve("matrix.json")) > 0);
         String summary = Files.readString(out.resolve("summary.txt"), StandardCharsets.UTF_8);
-        assertTrue(summary.contains("Ground-truth matrix"));
+        assertTrue(summary.contains("Diagnostic one-column matrix"));
         assertTrue(summary.contains("sum of one-column minima"));
         assertTrue(summary.contains("coverage: 4/4 columns"));
     }

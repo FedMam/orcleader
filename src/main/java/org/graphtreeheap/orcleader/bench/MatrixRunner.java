@@ -59,30 +59,17 @@ public final class MatrixRunner {
         for (org.apache.parquet.column.Encoding encoding : parquetEncodings(column.type())) {
             for (CodecSpec codec : config.parquetCodecs()) {
                 ParquetCandidate candidate = new ParquetCandidate(encoding, codec.codec(), codec.level());
-                long writeStart = System.nanoTime();
                 try {
-                    ParquetWriteResult result = ParquetColumnWriter.write(column, candidate);
-                    long writeNanos = System.nanoTime() - writeStart;
-                    long readNanos = 0;
-                    boolean verified = false;
-                    if (config.verify()) {
-                        long readStart = System.nanoTime();
-                        verified = ParquetVerifier.verify(result.bytes(), column);
-                        readNanos = System.nanoTime() - readStart;
-                        if (!verified) {
-                            rows.add(row(corpus, table, column, sampleWindow, "PARQUET", encoding.name(),
-                                    codec.codec().name(), codec.level(), result.bytes().length,
-                                    result.encodedBytes(), result.compressedBytes(), writeNanos,
-                                    readNanos, false, result.encodings(), "error: round-trip mismatch"));
-                            continue;
-                        }
-                    }
+                    var measured = config.timing().measure(() -> ParquetColumnWriter.write(column, candidate),
+                            result -> !config.verify() || ParquetVerifier.verify(result.bytes(), column),
+                            result -> result.bytes().length);
+                    ParquetWriteResult result = measured.value();
                     rows.add(row(corpus, table, column, sampleWindow, "PARQUET", encoding.name(),
                             codec.codec().name(), codec.level(), result.bytes().length,
-                            result.encodedBytes(), result.compressedBytes(), writeNanos,
-                            readNanos, verified, result.encodings(),
+                            result.uncompressedColumnChunkBytes(), result.compressedColumnChunkBytes(), measured.writeNanos(),
+                            config.verify() ? measured.readNanos() : 0, config.verify(), result.encodings(),
                             config.verify() ? "ok" : "unverified"));
-                } catch (Exception e) {
+                } catch (Exception | LinkageError e) {
                     rows.add(failureRow(corpus, table, column, sampleWindow, "PARQUET", encoding.name(),
                             codec.label(), codec.level(), e));
                 }
@@ -96,28 +83,16 @@ public final class MatrixRunner {
         Path file = tempDir.resolve("candidate.orc");
         for (OrcCandidate candidate : config.orcCandidates()) {
             try {
-                OrcWriteResult result = OrcColumnWriter.write(file, column, candidate);
-                long writeNanos = result.writeNanos();
-                long readNanos = 0;
-                boolean verified = false;
-                if (config.verify()) {
-                    long readStart = System.nanoTime();
-                    Table readBack = org.graphtreeheap.orcleader.corpus.OrcTableReader.read(
-                            result.file(), new SampleSpec(column.size(), 1), List.of(column.name()));
-                    verified = readBack.column(column.name()).equals(column);
-                    readNanos = System.nanoTime() - readStart;
-                    if (!verified) {
-                        rows.add(row(corpus, table, column, sampleWindow, "ORC", "ORC_ADAPTIVE",
-                                candidate.label(), -1, result.bytes(), -1,
-                                -1, writeNanos, readNanos, false, "",
-                                "error: round-trip mismatch"));
-                        continue;
-                    }
-                }
+                var measured = config.timing().measure(() -> OrcColumnWriter.write(file, column, candidate),
+                        result -> !config.verify() || org.graphtreeheap.orcleader.corpus.OrcTableReader.read(
+                                result.file(), new SampleSpec(column.size(), 1), List.of(column.name()))
+                                .column(column.name()).equals(column), OrcWriteResult::bytes);
+                OrcWriteResult result = measured.value();
                 rows.add(row(corpus, table, column, sampleWindow, "ORC", "ORC_ADAPTIVE",
                         candidate.label(), -1, result.bytes(), -1, -1,
-                        writeNanos, readNanos, verified, "", config.verify() ? "ok" : "unverified"));
-            } catch (Exception e) {
+                        measured.writeNanos(), config.verify() ? measured.readNanos() : 0,
+                        config.verify(), "", config.verify() ? "ok" : "unverified"));
+            } catch (Exception | LinkageError e) {
                 rows.add(failureRow(corpus, table, column, sampleWindow, "ORC", "ORC_ADAPTIVE",
                         candidate.label(), -1, e));
             } finally {
@@ -132,20 +107,20 @@ public final class MatrixRunner {
     }
 
     private MatrixRow row(Path corpus, Table table, Column column, int sampleWindow, String format, String encoding,
-                          String codec, int level, long fileBytes, long encodedBytes,
-                          long compressedBytes, long writeNanos, long readNanos,
+                          String codec, int level, long fileBytes, long uncompressedColumnChunkBytes,
+                          long compressedColumnChunkBytes, long writeNanos, long readNanos,
                           boolean verified, String actualEncodings, String status) {
         return new MatrixRow(corpus.toString(), column.name(), column.type().toString(), format,
                 encoding, codec, level, table.rowCount(), table.sourceRowCount(), fileBytes,
-                encodedBytes, compressedBytes, writeNanos, readNanos, verified, actualEncodings,
+                uncompressedColumnChunkBytes, compressedColumnChunkBytes, writeNanos, readNanos, verified, actualEncodings,
                 status, sampleWindow);
     }
 
     private MatrixRow failureRow(Path corpus, Table table, Column column, int sampleWindow, String format,
-                                 String encoding, String codec, int level, Exception error) {
+                                 String encoding, String codec, int level, Throwable error) {
         String message = error.getClass().getSimpleName() + ": " + error.getMessage();
         return new MatrixRow(corpus.toString(), column.name(), column.type().toString(), format,
-                encoding, codec, level, table.rowCount(), table.sourceRowCount(), 0, 0, 0,
+                encoding, codec, level, table.rowCount(), table.sourceRowCount(), -1, -1, -1,
                 0, 0, false, "", "error: " + message, sampleWindow);
     }
 

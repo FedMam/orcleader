@@ -14,11 +14,15 @@ public record TableProfile(
         long sourceRows,
         List<ColumnProfile> columns,
         CrossColumnStats crossColumn,
-        List<Integer> windowStarts) {
+        List<Integer> windowStarts,
+        List<org.graphtreeheap.orcleader.table.SampleWindow> sampleWindows,
+        java.util.Map<String, Object> fullScan) {
 
     public TableProfile {
         columns = List.copyOf(columns);
         windowStarts = List.copyOf(windowStarts);
+        sampleWindows = List.copyOf(sampleWindows);
+        fullScan = java.util.Map.copyOf(fullScan);
     }
 
     public ColumnProfile column(String name) {

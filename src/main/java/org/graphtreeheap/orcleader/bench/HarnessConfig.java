@@ -15,10 +15,19 @@ public record HarnessConfig(SampleSpec sample,
                             List<String> columns,
                             Path tempDir,
                             CsvOptions csvOptions,
-                            boolean verify) {
+                            boolean verify,
+                            TimingProtocol timing) {
+    public HarnessConfig(SampleSpec sample, List<Format> formats, List<CodecSpec> parquetCodecs,
+                         List<OrcCandidate> orcCandidates, List<String> columns, Path tempDir,
+                         CsvOptions csvOptions, boolean verify) {
+        this(sample, formats, parquetCodecs, orcCandidates, columns, tempDir, csvOptions, verify,
+                TimingProtocol.defaults());
+    }
+
 
     public HarnessConfig {
         Objects.requireNonNull(sample, "sample");
+        Objects.requireNonNull(timing, "timing");
         formats = List.copyOf(formats);
         parquetCodecs = List.copyOf(parquetCodecs);
         orcCandidates = List.copyOf(orcCandidates);

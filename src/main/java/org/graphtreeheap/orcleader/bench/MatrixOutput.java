@@ -40,7 +40,7 @@ public final class MatrixOutput {
     public static void writeCsv(List<MatrixRow> rows, Path file) throws IOException {
         try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             writer.write("corpus,column,column_type,format,encoding,codec,level,rows,source_rows,"
-                    + "file_bytes,encoded_bytes,compressed_bytes,write_nanos,read_nanos,"
+                    + "file_bytes,uncompressed_column_chunk_bytes,compressed_column_chunk_bytes,write_nanos,read_nanos,"
                     + "verified,actual_encodings,status,sample_window\n");
             for (MatrixRow row : rows) {
                 writer.write(String.join(",",
@@ -48,7 +48,7 @@ public final class MatrixOutput {
                         row.format(), row.encoding(), escape(row.codec()),
                         Integer.toString(row.level()), Long.toString(row.rows()),
                         Long.toString(row.sourceRows()), Long.toString(row.fileBytes()),
-                        Long.toString(row.encodedBytes()), Long.toString(row.compressedBytes()),
+                        Long.toString(row.uncompressedColumnChunkBytes()), Long.toString(row.compressedColumnChunkBytes()),
                         Long.toString(row.writeNanos()), Long.toString(row.readNanos()),
                         Boolean.toString(row.verified()), escape(row.actualEncodings()),
                         escape(row.status()), Integer.toString(row.sampleWindow())));
@@ -71,8 +71,8 @@ public final class MatrixOutput {
             measurement.put("rows", row.rows());
             measurement.put("sourceRows", row.sourceRows());
             measurement.put("fileBytes", row.fileBytes());
-            measurement.put("encodedBytes", row.encodedBytes());
-            measurement.put("compressedBytes", row.compressedBytes());
+            measurement.put("uncompressedColumnChunkBytes", row.uncompressedColumnChunkBytes());
+            measurement.put("compressedColumnChunkBytes", row.compressedColumnChunkBytes());
             measurement.put("writeNanos", row.writeNanos());
             measurement.put("readNanos", row.readNanos());
             measurement.put("verified", row.verified());
@@ -87,7 +87,7 @@ public final class MatrixOutput {
 
     public static String summary(List<MatrixRow> rows) {
         StringBuilder out = new StringBuilder();
-        out.append("Ground-truth matrix\n");
+        out.append("Diagnostic one-column matrix\n");
         out.append("===================\n");
         long ok = rows.stream().filter(MatrixRow::ok).count();
         long failed = rows.size() - ok;
@@ -104,7 +104,7 @@ public final class MatrixOutput {
             List<MatrixRow> group = entry.getValue();
             out.append(key[0]).append("  [").append(key[1]).append(", sample window ").append(key[2]).append("]\n");
             out.append(String.format(Locale.ROOT, "  %-24s %-22s %-14s %12s %12s %9s %9s%n",
-                    "column", "best encoding", "codec", "file bytes", "encoded", "write ms", "read ms"));
+                    "column", "best encoding", "codec", "file bytes", "chunk bytes", "write ms", "read ms"));
 
             Map<String, MatrixRow> bestByColumn = new LinkedHashMap<>();
             for (MatrixRow row : group) {
@@ -122,7 +122,7 @@ public final class MatrixOutput {
                 bestTotal += row.fileBytes();
                 out.append(String.format(Locale.ROOT, "  %-24s %-22s %-14s %12d %12s %9.2f %9.2f%n",
                         row.column(), row.encoding(), row.candidateLabel(), row.fileBytes(),
-                        row.encodedBytes() < 0 ? "-" : Long.toString(row.encodedBytes()),
+                        row.uncompressedColumnChunkBytes() < 0 ? "-" : Long.toString(row.uncompressedColumnChunkBytes()),
                         row.writeMillis(), row.readMillis()));
                 MatrixRow plain = group.stream()
                         .filter(r -> r.ok() && r.column().equals(best.getKey())

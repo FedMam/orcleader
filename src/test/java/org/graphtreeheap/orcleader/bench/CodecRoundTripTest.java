@@ -43,7 +43,7 @@ class CodecRoundTripTest {
                 ParquetCandidate candidate = new ParquetCandidate(encoding, codec, -1);
                 ParquetWriteResult result = ParquetColumnWriter.write(column, candidate);
                 assertTrue(result.bytes().length > 0, "empty file for " + candidate);
-                assertTrue(result.encodedBytes() > 0, "no encoded bytes for " + candidate);
+                assertTrue(result.uncompressedColumnChunkBytes() > 0, "no encoded bytes for " + candidate);
                 assertTrue(ParquetVerifier.verify(result.bytes(), column),
                         "round-trip mismatch for " + candidate);
             }

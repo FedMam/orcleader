@@ -51,6 +51,16 @@ public final class ParquetTableReader {
     /** Rejects oversized selected chunks before loading a row group into memory. */
     public static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
                              long maxRowGroupBytes) throws IOException {
+        return read(path, sample, selectedColumns, maxRowGroupBytes, null);
+    }
+
+    public static void scan(Path path, List<String> columns, TableConsumer sink) throws IOException {
+        read(path, new SampleSpec(1024, 1), columns, DEFAULT_MAX_ROW_GROUP_BYTES,
+                Objects.requireNonNull(sink));
+    }
+
+    private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
+                              long maxRowGroupBytes, TableConsumer sink) throws IOException {
         Objects.requireNonNull(path, "path");
         if (maxRowGroupBytes < 1) {
             throw new IllegalArgumentException("maxRowGroupBytes must be positive");
@@ -74,15 +84,20 @@ public final class ParquetTableReader {
             }
 
             List<BlockMetaData> rowGroups = file.getRowGroups();
-            Set<Integer> chosen = chooseGroups(rowGroups.size(), sample.windows());
+            Set<Integer> chosen = chooseGroups(rowGroups.size(), sink == null ? sample.windows() : Integer.MAX_VALUE);
             MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(projection);
 
             List<Integer> windowStarts = new ArrayList<>();
+            List<org.graphtreeheap.orcleader.table.SampleWindow> positions = new ArrayList<>();
+            long[] groupOffsets = new long[rowGroups.size()];
+            for (int i = 1; i < rowGroups.size(); i++) {
+                groupOffsets[i] = groupOffsets[i - 1] + rowGroups.get(i - 1).getRowCount();
+            }
             int sampled = 0;
             int currentGroup = 0;
             int window = 0;
             for (int groupIndex : chosen) {
-                int quota = sample.rowsPerWindow(window++, chosen.size());
+                int quota = sink == null ? sample.rowsPerWindow(window++, chosen.size()) : maxRows;
                 if (quota == 0) {
                     continue;
                 }
@@ -106,22 +121,33 @@ public final class ParquetTableReader {
                 if (pages == null) {
                     break;
                 }
-                RecordReader<Group> rows = columnIO.getRecordReader(pages, new GroupRecordConverter(projection));
-                long groupRows = pages.getRowCount();
-                int take = (int) Math.min(quota, groupRows);
-                int windowStart = sampled;
-                for (int r = 0; r < take; r++) {
-                    Group group = rows.read();
-                    if (group == null) {
-                        break;
+                try (pages) {
+                    RecordReader<Group> rows = columnIO.getRecordReader(pages, new GroupRecordConverter(projection));
+                    long groupRows = pages.getRowCount();
+                    long take = sink == null ? Math.min(quota, groupRows) : groupRows;
+                    int windowStart = sampled;
+                    for (long r = 0; r < take; r++) {
+                        Group group = rows.read();
+                        if (group == null) {
+                            break;
+                        }
+                        for (ColumnBuffer buffer : buffers) {
+                            buffer.set(sampled, group);
+                        }
+                        sampled++;
+                        if (sink != null && sampled == maxRows) {
+                            List<Column> batch = new ArrayList<>();
+                            for (ColumnBuffer buffer : buffers) batch.add(buffer.toColumn(sampled));
+                            sink.accept(Table.of(batch));
+                            sampled = 0;
+                            for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                        }
                     }
-                    for (ColumnBuffer buffer : buffers) {
-                        buffer.set(sampled, group);
+                    if (sink == null && sampled > windowStart) {
+                        windowStarts.add(windowStart);
+                        positions.add(new org.graphtreeheap.orcleader.table.SampleWindow(windowStart,
+                                sampled - windowStart, groupOffsets[groupIndex], -1, groupIndex, "parquet-row-group"));
                     }
-                    sampled++;
-                }
-                if (sampled > windowStart) {
-                    windowStarts.add(windowStart);
                 }
             }
 
@@ -129,8 +155,14 @@ public final class ParquetTableReader {
             for (ColumnBuffer buffer : buffers) {
                 columns.add(buffer.toColumn(sampled));
             }
+            if (sink != null) {
+                if (sampled > 0 || rowGroups.stream().mapToLong(BlockMetaData::getRowCount).sum() == 0) {
+                    sink.accept(Table.of(columns));
+                }
+                return null;
+            }
             return Table.of(columns, file.getFooter().getBlocks().stream()
-                    .mapToLong(BlockMetaData::getRowCount).sum(), windowStarts);
+                    .mapToLong(BlockMetaData::getRowCount).sum(), windowStarts).withSampleWindows(positions);
         }
     }
 
@@ -208,7 +240,7 @@ public final class ParquetTableReader {
 
     private static Set<Integer> chooseGroups(int groupCount, int windows) {
         if (groupCount == 0) {
-            throw new IllegalStateException("Parquet file has no row groups");
+            return Set.of();
         }
         int effective = Math.min(windows, groupCount);
         Set<Integer> chosen = new LinkedHashSet<>();

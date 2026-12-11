@@ -30,6 +30,6 @@ public final class TableProfiler {
                 table.sourceRowCount(),
                 profiles,
                 CrossColumnAnalyzer.analyze(table, profiles),
-                table.windowStarts());
+                table.windowStarts(), table.sampleWindows(), java.util.Map.of());
     }
 }

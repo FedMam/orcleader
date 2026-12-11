@@ -46,6 +46,53 @@ public final class CsvReader {
     private static final Pattern TIMESTAMP_TOKEN =
             Pattern.compile("\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?");
 
+    /** Full-pass cardinality uses decoded CSV tokens, without sample-dependent type inference. */
+    public static void scanFull(Path path, CsvOptions options, List<String> selected, TableConsumer sink)
+            throws IOException {
+        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            List<String> names = new ArrayList<>(options.header() ? readHeader(path, options) : List.of());
+            if (options.header()) reader.readLine();
+            List<String> unique = new ArrayList<>();
+            for (String name : names) unique.add(uniqueName(unique, name));
+            names = unique;
+            List<List<byte[]>> values = new ArrayList<>();
+            int count = 0;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) continue;
+                List<String> fields = split(stripCarriageReturn(line), options);
+                if (names.isEmpty()) for (int i = 0; i < fields.size(); i++) names.add("c" + i);
+                if (values.isEmpty()) for (int i = 0; i < names.size(); i++) values.add(new ArrayList<>());
+                if (fields.size() != names.size()) throw new IOException("CSV full scan: inconsistent field count");
+                for (int i = 0; i < fields.size(); i++) {
+                    String token = fields.get(i);
+                    values.get(i).add(isNull(token, options) ? null : token.getBytes(StandardCharsets.UTF_8));
+                }
+                count++;
+                if (count == 1024) {
+                    emitTokens(names, values, selected, sink);
+                    values.forEach(List::clear);
+                    count = 0;
+                }
+            }
+            if (count > 0) emitTokens(names, values, selected, sink);
+        }
+    }
+
+    private static void emitTokens(List<String> names, List<List<byte[]>> values,
+                                   List<String> selected, TableConsumer sink) throws IOException {
+        List<Column> columns = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            if (!selected.isEmpty() && !selected.contains(names.get(i))) continue;
+            byte[][] bytes = values.get(i).toArray(byte[][]::new);
+            BitSet nulls = new BitSet();
+            for (int row = 0; row < bytes.length; row++) if (bytes[row] == null) nulls.set(row);
+            columns.add(Column.binaries(names.get(i), ColumnType.string(), bytes, nulls));
+        }
+        if (columns.isEmpty()) throw new IOException("no selected CSV columns");
+        sink.accept(Table.of(columns));
+    }
+
     private CsvReader() {
     }
 
@@ -131,10 +178,15 @@ public final class CsvReader {
         int[] row = {0};
         int[] previousWindow = {-1};
         List<Integer> windowStarts = new ArrayList<>();
+        List<Long> windowBytes = new ArrayList<>();
+        List<Integer> windowIds = new ArrayList<>();
+        long sourceBytes = Files.size(path);
         scan(path, options, sample, windows, (fields, window) -> {
             int r = row[0]++;
             if (window != previousWindow[0]) {
                 windowStarts.add(r);
+                windowBytes.add(sourceBytes * window / windows);
+                windowIds.add(window);
                 previousWindow[0] = window;
             }
             if (r >= rows) {
@@ -183,7 +235,14 @@ public final class CsvReader {
             };
             columns.add(column);
         }
-        return Table.of(columns, -1, windowStarts);
+        List<org.graphtreeheap.orcleader.table.SampleWindow> positions = new ArrayList<>();
+        // window IDs need not be consecutive when an empty byte range yields no rows.
+        for (int i = 0; i < windowStarts.size(); i++) {
+            int end = i + 1 < windowStarts.size() ? windowStarts.get(i + 1) : rows;
+            positions.add(new org.graphtreeheap.orcleader.table.SampleWindow(windowStarts.get(i),
+                    end - windowStarts.get(i), -1, windowBytes.get(i), windowIds.get(i), "csv-byte-range"));
+        }
+        return Table.of(columns, -1, windowStarts).withSampleWindows(positions);
     }
 
     private static List<String> readHeader(Path path, CsvOptions options) throws IOException {

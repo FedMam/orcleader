@@ -77,6 +77,11 @@ public final class ProfileOutput {
         }
         out.append("\n\n");
 
+        out.append("Statistics scope: sample; ordering only within independent windows.\n");
+        if (!profile.fullScan().isEmpty()) {
+            out.append("Full-source cardinality and dictionary growth:\n")
+                    .append(Json.pretty(profile.fullScan())).append('\n');
+        }
         out.append("Column statistics\n");
         out.append("-----------------\n");
         out.append(String.format(Locale.ROOT,
@@ -165,11 +170,25 @@ public final class ProfileOutput {
 
     public static Map<String, Object> toMap(TableProfile profile) {
         Map<String, Object> root = new LinkedHashMap<>();
+        root.put("schemaVersion", 2);
+        root.put("environment", org.graphtreeheap.orcleader.bench.RunMetadata.environment());
         root.put("file", fileMap(profile.metadata()));
+        root.put("fullScan", profile.fullScan());
+        root.put("scopes", Map.of("columns", "sample", "crossColumn", "sample-heuristic",
+                "file", profile.metadata().rowCountExact() ? "source-footer" : "csv-sample-inference",
+                "fullScan", "full-source-stream", "ordering", "within-sample-windows-only"));
         Map<String, Object> sample = new LinkedHashMap<>();
         sample.put("rows", profile.sampledRows());
         sample.put("sourceRows", profile.sourceRows());
         sample.put("windowStarts", profile.windowStarts());
+        sample.put("windows", profile.sampleWindows().stream().map(w -> w.toMap()).toList());
+        sample.put("algorithm", "contiguous-windows-v1");
+        sample.put("csvBoundaryRule", "skip first line when byte start > 0; drop truncated final line");
+        List<String> profiled = profile.columns().stream().map(ColumnProfile::name).toList();
+        root.put("metadataOnly", profile.metadata().columns().stream()
+                .filter(c -> !profiled.contains(c.path()))
+                .map(c -> Map.of("path", c.path(), "reason", "unsupported flat value type or nested/repeated field"))
+                .toList());
         root.put("sample", sample);
 
         List<Object> columns = new ArrayList<>(profile.columns().size());

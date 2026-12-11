@@ -79,11 +79,11 @@ class MatrixRunnerTest {
             assertTrue(row.readNanos() > 0, "no read time measured for " + row);
             assertEquals("id", row.column());
             if (row.format().equals("ORC")) {
-                assertEquals(-1, row.encodedBytes());
-                assertEquals(-1, row.compressedBytes());
+                assertEquals(-1, row.uncompressedColumnChunkBytes());
+                assertEquals(-1, row.compressedColumnChunkBytes());
             } else {
-                assertTrue(row.encodedBytes() > 0);
-                assertTrue(row.compressedBytes() > 0);
+                assertTrue(row.uncompressedColumnChunkBytes() > 0);
+                assertTrue(row.compressedColumnChunkBytes() > 0);
             }
         }
         assertTrue(rows.stream().anyMatch(row -> "PARQUET".equals(row.format())));
@@ -95,7 +95,7 @@ class MatrixRunnerTest {
         assertTrue(Files.size(out.resolve("matrix.csv")) > 0);
         assertTrue(Files.size(out.resolve("matrix.json")) > 0);
         String summary = Files.readString(out.resolve("summary.txt"), StandardCharsets.UTF_8);
-        assertTrue(summary.contains("Ground-truth matrix"));
+        assertTrue(summary.contains("Diagnostic one-column matrix"));
         assertTrue(summary.contains("id"));
 
         String matrix = Files.readString(out.resolve("matrix.csv"), StandardCharsets.UTF_8);

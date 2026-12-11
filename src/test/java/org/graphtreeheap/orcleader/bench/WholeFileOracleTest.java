@@ -61,7 +61,7 @@ class WholeFileOracleTest {
         TableFileWriter.parquet(file, table(), List.of(
                 new ParquetCandidate(Encoding.DELTA_BINARY_PACKED, CompressionCodecName.SNAPPY, -1),
                 new ParquetCandidate(Encoding.RLE_DICTIONARY, CompressionCodecName.GZIP, 6)), LAYOUT);
-        assertEquals(table().columns(), CorpusIO.readComplete(file, null, 20, 100000).columns());
+        assertEquals(table().columns(), OracleInput.read(file, null, 20, 100000).columns());
         var meta = org.graphtreeheap.orcleader.metadata.MetadataReader.read(file, table(), List.of());
         assertEquals(3, meta.rowGroups());
         assertEquals("SNAPPY", meta.column("id").codec());
@@ -75,7 +75,7 @@ class WholeFileOracleTest {
                 Column.doubles("special", ColumnType.doubleType(), new double[]{-0.0, Double.NaN, Double.POSITIVE_INFINITY}, new BitSet())));
         Path file = temp.resolve("units.orc");
         TableFileWriter.orc(file, table, ORC, LAYOUT);
-        assertEquals(table.columns(), CorpusIO.readComplete(file, null, 10, 100000).columns());
+        assertEquals(table.columns(), OracleInput.read(file, null, 10, 100000).columns());
         var metadata = org.graphtreeheap.orcleader.metadata.MetadataReader.read(file, table, List.of());
         assertEquals("1969-12-31T23:59:59.999999Z", metadata.column("us").statisticsMin());
         assertEquals("1969-12-31T23:59:59.999Z", metadata.column("ms").statisticsMin());
@@ -85,9 +85,9 @@ class WholeFileOracleTest {
         TableFileWriter.parquet(file, table(), List.of(
                 new ParquetCandidate(Encoding.PLAIN, CompressionCodecName.UNCOMPRESSED, -1),
                 new ParquetCandidate(Encoding.PLAIN, CompressionCodecName.UNCOMPRESSED, -1)), LAYOUT);
-        assertThrows(java.io.IOException.class, () -> CorpusIO.readComplete(file, null, 4, 100000));
+        assertThrows(java.io.IOException.class, () -> OracleInput.read(file, null, 4, 100000));
         assertThrows(java.io.IOException.class, () -> ParquetTableReader.read(file, new SampleSpec(1, 1), List.of(), 1));
-        assertThrows(java.io.IOException.class, () -> CorpusIO.readComplete(file, null, 10, 10));
+        assertThrows(java.io.IOException.class, () -> OracleInput.read(file, null, 10, 10));
     }
     @Test void recordsUnavailableCodecWithoutClaimingAnOracle() throws Exception {
         var defaults = OracleRunner.Config.defaults();
@@ -107,7 +107,7 @@ class WholeFileOracleTest {
         Path file = temp.resolve("fallback.parquet");
         TableFileWriter.parquet(file, table, List.of(new ParquetCandidate(Encoding.RLE_DICTIONARY,
                 CompressionCodecName.SNAPPY, -1)), new WriteLayout(100, 128, 64, 65536, 4096, 1000));
-        assertEquals(table.columns(), CorpusIO.readComplete(file, null, 200, 100000).columns());
+        assertEquals(table.columns(), OracleInput.read(file, null, 200, 100000).columns());
         var metadata = org.graphtreeheap.orcleader.metadata.MetadataReader.read(file, table, List.of());
         assertTrue(metadata.column("text").encodings().contains("PLAIN"));
         assertFalse(metadata.column("text").encodings().contains("RLE_DICTIONARY"));
@@ -118,7 +118,29 @@ class WholeFileOracleTest {
                         java.math.BigInteger.valueOf(999999999).toByteArray()}, new BitSet())));
         Path file = temp.resolve("decimal.orc");
         TableFileWriter.orc(file, table, ORC, LAYOUT);
-        assertEquals(table.columns(), CorpusIO.readComplete(file, null, 10, 100000).columns());
+        assertEquals(table.columns(), OracleInput.read(file, null, 10, 100000).columns());
+    }
+    @Test void rejectsEmptyNestedStructBeforeDecodingAnyRows() throws Exception {
+        Path file = temp.resolve("empty-struct.orc");
+        var schema = TypeDescription.createStruct().addField("id", TypeDescription.createLong())
+                .addField("nested", TypeDescription.createStruct());
+        try (Writer writer = OrcFile.createWriter(new org.apache.hadoop.fs.Path(file.toString()),
+                OrcFile.writerOptions(new org.apache.hadoop.conf.Configuration()).setSchema(schema))) {
+            var batch = schema.createRowBatch();
+            batch.size = 2;
+            ((org.apache.hadoop.hive.ql.exec.vector.LongColumnVector) batch.cols[0]).vector[0] = 1;
+            ((org.apache.hadoop.hive.ql.exec.vector.LongColumnVector) batch.cols[0]).vector[1] = 2;
+            batch.cols[1].noNulls = false;
+            batch.cols[1].isNull[1] = true;
+            writer.addRowBatch(batch);
+        }
+        var error = assertThrows(java.io.IOException.class,
+                () -> OracleInput.read(file, null, 10, 100000));
+        assertTrue(error.getMessage().contains("nested"), error.toString());
+        // Schema errors must take precedence over a payload budget that would reject the first row.
+        var early = assertThrows(java.io.IOException.class,
+                () -> OracleInput.read(file, null, 10, 1));
+        assertTrue(early.getMessage().contains("nested"), early.toString());
     }
     @Test void protocolVerifiesWarmupsAndRejectsUnstableSizes() throws Exception {
         int[] writes = {0}, reads = {0};

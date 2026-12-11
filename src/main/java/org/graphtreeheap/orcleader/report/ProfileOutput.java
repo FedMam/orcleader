@@ -171,7 +171,7 @@ public final class ProfileOutput {
     public static Map<String, Object> toMap(TableProfile profile) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("schemaVersion", 2);
-        root.put("environment", org.graphtreeheap.orcleader.bench.RunMetadata.environment());
+        root.put("environment", org.graphtreeheap.orcleader.runtime.RunMetadata.environment());
         root.put("file", fileMap(profile.metadata()));
         root.put("fullScan", profile.fullScan());
         root.put("scopes", Map.of("columns", "sample", "crossColumn", "sample-heuristic",

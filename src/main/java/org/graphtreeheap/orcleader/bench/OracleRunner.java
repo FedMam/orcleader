@@ -1,6 +1,7 @@
 package org.graphtreeheap.orcleader.bench;
 
 import org.apache.hadoop.conf.Configuration;
+import org.graphtreeheap.orcleader.runtime.RunMetadata;
 import org.apache.orc.OrcFile;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -41,7 +42,7 @@ public final class OracleRunner {
 
     public Map<String, Object> run(Path input, CsvOptions csv, Path scratch) throws IOException {
         Map<String, Object> source = RunMetadata.source(input);
-        Table table = CorpusIO.readComplete(input, csv, config.maxRows(), config.maxPayloadBytes());
+        Table table = OracleInput.read(input, csv, config.maxRows(), config.maxPayloadBytes());
         Files.createDirectories(scratch);
         Path temp = Files.createTempDirectory(scratch, "oracle-");
         try {
@@ -107,7 +108,7 @@ public final class OracleRunner {
                         if (format == Format.PARQUET) TableFileWriter.parquet(file, table, parquet, layout);
                         else TableFileWriter.orc(file, table, orcConfig, layout);
                         return Files.size(file);
-                    }, bytes -> equal(table, CorpusIO.readComplete(file, null, config.maxRows(), config.maxPayloadBytes())), Long::longValue);
+                    }, bytes -> equal(table, OracleInput.read(file, null, config.maxRows(), config.maxPayloadBytes())), Long::longValue);
                     row.put("status", "ok"); row.put("verified", true);
                     row.put("fileBytes", measured.value());
                     row.put("writeNanos", measured.writeNanos()); row.put("readNanos", measured.readNanos());

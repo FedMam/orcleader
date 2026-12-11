@@ -194,7 +194,8 @@ public final class ParquetTableReader {
         return fields;
     }
 
-    static ColumnType mapType(PrimitiveType primitive) {
+    /** Maps supported flat value types; returns null when decoding is unsupported. */
+    public static ColumnType mapType(PrimitiveType primitive) {
         LogicalTypeAnnotation logical = primitive.getLogicalTypeAnnotation();
         return switch (primitive.getPrimitiveTypeName()) {
             case BOOLEAN -> ColumnType.booleanType();

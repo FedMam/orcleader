@@ -31,7 +31,7 @@ import org.apache.parquet.column.Encoding;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 public class IndependentWrite {
   public static void main(String[] args) throws Exception {
-    var table = CorpusIO.readComplete(Path.of(args[0]), null, 4096, 67108864);
+    var table = OracleInput.read(Path.of(args[0]), null, 4096, 67108864);
     var choices = table.columns().stream().map(c -> new ParquetCandidate(Encoding.PLAIN,
         CompressionCodecName.SNAPPY, -1)).toList();
     TableFileWriter.parquet(Path.of(args[1]), table, choices, WriteLayout.defaults().get(0));

@@ -87,7 +87,12 @@ public final class Column {
 
     /** Conservative payload/accounting estimate for bounded small-table experiments. */
     public long retainedBytes() {
-        long bytes = 64L + size * 16L;
+        return 64L + payloadBytes();
+    }
+
+    /** Payload accounting without the fixed per-column header. */
+    public long payloadBytes() {
+        long bytes = size * 16L;
         if (values instanceof byte[][] arrays) for (byte[] value : arrays) {
             if (value != null) bytes = Math.addExact(bytes, 24L + value.length);
         }

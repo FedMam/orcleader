@@ -31,7 +31,7 @@ public final class ProfileRunner {
         var properties = new java.util.LinkedHashMap<>(metadata.properties());
         properties.put("orcleader.source.modifiedMillis", Long.toString(java.nio.file.Files.getLastModifiedTime(input).toMillis()));
         if (fullScan) properties.put("orcleader.source.sha256",
-                org.graphtreeheap.orcleader.bench.RunMetadata.source(input).get("sha256").toString());
+                org.graphtreeheap.orcleader.runtime.RunMetadata.source(input).get("sha256").toString());
         properties.put("orcleader.sample.maxRows", Integer.toString(config.sample().maxRows()));
         properties.put("orcleader.sample.windows", Integer.toString(config.sample().windows()));
         properties.put("orcleader.sample.csvOptions", String.valueOf(config.csvOptions() == null

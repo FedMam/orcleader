@@ -46,51 +46,114 @@ public final class CsvReader {
     private static final Pattern TIMESTAMP_TOKEN =
             Pattern.compile("\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?");
 
-    /** Full-pass cardinality uses decoded CSV tokens, without sample-dependent type inference. */
+    private static final int MAX_BATCH_ROWS = 1024;
+    private static final long MAX_BATCH_BYTES = 4L * 1024 * 1024;
+    private static final int MAX_LINE_CHARS = 1024 * 1024;
+
+    /** Full-pass cardinality uses decoded tokens, without sample-dependent type inference. */
     public static void scanFull(Path path, CsvOptions options, List<String> selected, TableConsumer sink)
             throws IOException {
+        scanFull(path, options, selected, ScanLimits.unbounded(), sink);
+    }
+
+    public static void scanFull(Path path, CsvOptions options, List<String> selected,
+                                ScanLimits limits, TableConsumer sink) throws IOException {
         try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            List<String> names = new ArrayList<>(options.header() ? readHeader(path, options) : List.of());
-            if (options.header()) reader.readLine();
-            List<String> unique = new ArrayList<>();
-            for (String name : names) unique.add(uniqueName(unique, name));
-            names = unique;
-            List<List<byte[]>> values = new ArrayList<>();
-            int count = 0;
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isEmpty()) continue;
-                List<String> fields = split(stripCarriageReturn(line), options);
-                if (names.isEmpty()) for (int i = 0; i < fields.size(); i++) names.add("c" + i);
-                if (values.isEmpty()) for (int i = 0; i < names.size(); i++) values.add(new ArrayList<>());
-                if (fields.size() != names.size()) throw new IOException("CSV full scan: inconsistent field count");
-                for (int i = 0; i < fields.size(); i++) {
-                    String token = fields.get(i);
-                    values.get(i).add(isNull(token, options) ? null : token.getBytes(StandardCharsets.UTF_8));
-                }
-                count++;
-                if (count == 1024) {
-                    emitTokens(names, values, selected, sink);
-                    values.forEach(List::clear);
-                    count = 0;
+            List<String> names = new ArrayList<>();
+            if (options.header()) {
+                String header = readFullLine(reader);
+                if (header != null) for (String name : split(header, options)) {
+                    names.add(uniqueName(names, name));
                 }
             }
-            if (count > 0) emitTokens(names, values, selected, sink);
+            TokenBatch batch = names.isEmpty() ? null : new TokenBatch(names, selected, limits);
+            String line;
+            while ((line = readFullLine(reader)) != null) {
+                if (line.isEmpty()) continue;
+                List<String> fields = split(line, options);
+                if (batch == null) {
+                    for (int i = 0; i < fields.size(); i++) names.add("c" + i);
+                    batch = new TokenBatch(names, selected, limits);
+                }
+                batch.add(fields, options, sink);
+            }
+            if (batch != null) batch.emit(sink);
         }
     }
 
-    private static void emitTokens(List<String> names, List<List<byte[]>> values,
-                                   List<String> selected, TableConsumer sink) throws IOException {
-        List<Column> columns = new ArrayList<>();
-        for (int i = 0; i < names.size(); i++) {
-            if (!selected.isEmpty() && !selected.contains(names.get(i))) continue;
-            byte[][] bytes = values.get(i).toArray(byte[][]::new);
-            BitSet nulls = new BitSet();
-            for (int row = 0; row < bytes.length; row++) if (bytes[row] == null) nulls.set(row);
-            columns.add(Column.binaries(names.get(i), ColumnType.string(), bytes, nulls));
+    /** BufferedReader.readLine has no size limit; reject oversized records before allocating them. */
+    private static String readFullLine(BufferedReader reader) throws IOException {
+        StringBuilder line = new StringBuilder();
+        int c;
+        while ((c = reader.read()) != -1) {
+            if (c == '\n') return line.toString();
+            if (c == '\r') {
+                reader.mark(1);
+                if (reader.read() != '\n') reader.reset();
+                return line.toString();
+            }
+            if (line.length() == MAX_LINE_CHARS) {
+                throw new IOException("CSV full scan line exceeds " + MAX_LINE_CHARS + " character decoder limit");
+            }
+            line.append((char) c);
         }
-        if (columns.isEmpty()) throw new IOException("no selected CSV columns");
-        sink.accept(Table.of(columns));
+        return line.isEmpty() ? null : line.toString();
+    }
+
+    private static final class TokenBatch {
+        private final List<String> names = new ArrayList<>();
+        private final List<Integer> indexes = new ArrayList<>();
+        private final List<List<byte[]>> values = new ArrayList<>();
+        private final int sourceColumns;
+        private final ScanLimits.Budget budget;
+        private int rows;
+        private long payload;
+
+        TokenBatch(List<String> sourceNames, List<String> selected, ScanLimits limits) throws IOException {
+            sourceColumns = sourceNames.size();
+            for (int i = 0; i < sourceColumns; i++) {
+                if (!selected.isEmpty() && !selected.contains(sourceNames.get(i))) continue;
+                names.add(sourceNames.get(i));
+                indexes.add(i);
+                values.add(new ArrayList<>());
+            }
+            if (names.isEmpty()) throw new IOException("no selected CSV columns");
+            budget = limits.budget();
+        }
+
+        void add(List<String> fields, CsvOptions options, TableConsumer sink) throws IOException {
+            if (fields.size() != sourceColumns) throw new IOException("CSV full scan: inconsistent field count");
+            byte[][] row = new byte[names.size()][];
+            long rowPayload = 16L * names.size();
+            for (int i = 0; i < names.size(); i++) {
+                String token = fields.get(indexes.get(i));
+                if (!isNull(token, options)) {
+                    row[i] = token.getBytes(StandardCharsets.UTF_8);
+                    rowPayload += 24L + row[i].length;
+                }
+            }
+            budget.add(1, rowPayload, names.size());
+            if (rowPayload > MAX_BATCH_BYTES) throw new IOException("CSV row exceeds decoded batch byte limit");
+            if (rows > 0 && (rows == MAX_BATCH_ROWS || rowPayload > MAX_BATCH_BYTES - payload)) emit(sink);
+            for (int i = 0; i < row.length; i++) values.get(i).add(row[i]);
+            rows++;
+            payload += rowPayload;
+        }
+
+        void emit(TableConsumer sink) throws IOException {
+            if (rows == 0) return;
+            List<Column> columns = new ArrayList<>();
+            for (int i = 0; i < names.size(); i++) {
+                byte[][] bytes = values.get(i).toArray(byte[][]::new);
+                BitSet nulls = new BitSet();
+                for (int row = 0; row < bytes.length; row++) if (bytes[row] == null) nulls.set(row);
+                columns.add(Column.binaries(names.get(i), ColumnType.string(), bytes, nulls));
+            }
+            sink.accept(Table.of(columns));
+            values.forEach(List::clear);
+            rows = 0;
+            payload = 0;
+        }
     }
 
     private CsvReader() {

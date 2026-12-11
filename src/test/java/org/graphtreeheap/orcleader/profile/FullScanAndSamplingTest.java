@@ -76,7 +76,7 @@ class FullScanAndSamplingTest {
                 .withConf(new org.apache.hadoop.conf.Configuration()).build()) { writer.write(group); }
         var profile = new ProfileRunner(AnalyzeConfig.defaults()).run(file);
         assertTrue(ProfileOutput.toMap(profile).get("metadataOnly").toString().contains("nested.value"));
-        assertThrows(java.io.IOException.class, () -> CorpusIO.readComplete(file, null, 10, 100000));
+        assertThrows(java.io.IOException.class, () -> OracleInput.read(file, null, 10, 100000));
     }
     @Test void emptyParquetRetainsSchemaAndZeroFullSourceCounts() throws Exception {
         Path file = temp.resolve("empty.parquet");

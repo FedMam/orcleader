@@ -179,7 +179,8 @@ public final class OrcTableReader {
         return "millis".equalsIgnoreCase(unit);
     }
 
-    static ColumnType mapType(TypeDescription type) {
+    /** Maps supported flat value types; returns null when decoding is unsupported. */
+    public static ColumnType mapType(TypeDescription type) {
         return switch (type.getCategory()) {
             case BOOLEAN -> ColumnType.booleanType();
             case BYTE, SHORT, INT -> ColumnType.int32();

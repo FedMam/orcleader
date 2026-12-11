@@ -1,4 +1,4 @@
-package org.graphtreeheap.orcleader.bench;
+package org.graphtreeheap.orcleader.runtime;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -16,7 +16,7 @@ public final class RunMetadata {
                 int count;
                 while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count);
             }
-            return Map.of("path", path.toAbsolutePath().normalize().toString(), "bytes", Files.size(path),
+            return Map.of("path", path.toRealPath().toString(), "bytes", Files.size(path),
                     "sha256", HexFormat.of().formatHex(digest.digest()));
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }

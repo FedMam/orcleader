@@ -129,11 +129,11 @@ public final class Main {
         MatrixOutput.write(rows, outputDir);
         var provenance = new java.util.LinkedHashMap<String, Object>();
         provenance.put("measurementScope", "one-column-contiguous-sample-window");
-        provenance.put("environment", org.graphtreeheap.orcleader.bench.RunMetadata.environment());
+        provenance.put("environment", org.graphtreeheap.orcleader.runtime.RunMetadata.environment());
         provenance.put("timing", new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions).toMap());
         provenance.put("sample", java.util.Map.of("maxRows", sampleRows, "windows", windows, "columns", columns));
         var sources = new ArrayList<Object>();
-        for (Path input : inputs) sources.add(org.graphtreeheap.orcleader.bench.RunMetadata.source(input));
+        for (Path input : inputs) sources.add(org.graphtreeheap.orcleader.runtime.RunMetadata.source(input));
         provenance.put("sources", sources);
         provenance.put("formats", formats);
         provenance.put("parquetCodecs", parquetCodecs.stream().map(Object::toString).toList());
@@ -185,19 +185,41 @@ public final class Main {
             }
         }
         if (input == null) throw new IllegalArgumentException("--input is required");
+        checkOracleOutput(input, out);
         var config = new org.graphtreeheap.orcleader.bench.OracleRunner.Config(defaults.parquetCodecs(),
                 defaults.orcCandidates(), defaults.layouts(),
                 new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions),
                 maxRows, maxBytes, maxCandidates, maxMillis);
         var report = new org.graphtreeheap.orcleader.bench.OracleRunner(config).run(input,
                 csvOptions(input, csvDelimiter, csvHeader, keepEmpty), scratch);
-        Files.createDirectories(out.toAbsolutePath().getParent());
-        Files.writeString(out, org.graphtreeheap.orcleader.report.Json.pretty(report));
+        writeOracleReport(input, out, org.graphtreeheap.orcleader.report.Json.pretty(report));
         System.out.println("wrote " + out);
         boolean complete = ((List<?>) report.get("formats")).stream()
                 .allMatch(value -> Boolean.TRUE.equals(((java.util.Map<?, ?>) value).get("complete")));
         System.out.println(complete ? "complete whole-file oracle" : "partial search; see stopReason and candidate failures");
         return complete ? 0 : 1;
+    }
+
+    private static void checkOracleOutput(Path input, Path output) throws IOException {
+        if (Files.exists(output) && Files.isSameFile(input, output)) {
+            throw new IOException("oracle input and report output refer to the same file");
+        }
+    }
+
+    private static void writeOracleReport(Path input, Path output, String report) throws IOException {
+        checkOracleOutput(input, output);
+        Path target = output.toAbsolutePath();
+        Files.createDirectories(target.getParent());
+        Path temporary = Files.createTempFile(target.getParent(), ".oracle-report-", ".tmp");
+        try {
+            Files.writeString(temporary, report);
+            checkOracleOutput(input, output);
+            // Replacing a directory entry cannot truncate a hardlink/symlink target.
+            Files.move(temporary, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     private static int runAnalyze(String[] args) throws IOException {

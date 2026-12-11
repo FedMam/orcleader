@@ -6,22 +6,77 @@ import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
 import org.apache.orc.OrcFile;
 import org.apache.orc.TypeDescription;
 import org.apache.orc.Writer;
+import org.graphtreeheap.orcleader.bench.OrcColumnWriter;
+import org.graphtreeheap.orcleader.table.Column;
+import org.graphtreeheap.orcleader.table.ColumnType;
+import org.graphtreeheap.orcleader.table.Table;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OrcTableReaderTest {
     @TempDir
     Path temp;
+
+    @Test
+    void readsIndependentPreEpochTimestampsWithoutShiftingFractionalSeconds() throws IOException {
+        Path file = temp.resolve("independent.orc");
+        try (var source = getClass().getResourceAsStream("/orc/timestamps-before-epoch.orc")) {
+            Files.copy(java.util.Objects.requireNonNull(source), file);
+        }
+        TimeZone original = TimeZone.getDefault();
+        try {
+            for (String zone : List.of("UTC", "Europe/Moscow", "America/New_York")) {
+                TimeZone.setDefault(TimeZone.getTimeZone(zone));
+                Table table = OrcTableReader.read(file, new SampleSpec(100, 3), List.of());
+                var expected = table.column("expected_us");
+                assertEquals(30, table.rowCount());
+                assertEquals(-315_619_199_999_999L, expected.longValue(2));
+                for (int row = 0; row < table.rowCount(); row++) {
+                    for (String name : List.of("ts", "instant_ts", "aligned_ms")) {
+                        var actual = table.column(name);
+                        assertEquals(expected.isNull(row), actual.isNull(row));
+                        if (!expected.isNull(row)) {
+                            long micros = expected.longValue(row);
+                            if (name.equals("aligned_ms")) {
+                                micros = Math.floorDiv(micros, 1000) * 1000;
+                            }
+                            assertEquals(micros, actual.longValue(row), name + " row " + row + " in " + zone);
+                        }
+                    }
+                    assertEquals(-315_619_199_999_999L, table.column("constant_ts").longValue(row));
+                }
+            }
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    void harnessRoundTripsFractionalTimestampsOnBothSidesOfTheEpoch() throws IOException {
+        long[] micros = {-315_619_199_999_999L, -2_000_001, -2_000_000, -1_999_999,
+                -1_000_001, -1_000_000, -999_999, -999_000, -1_001, -1_000, -999, -1,
+                0, 1, 999, 1_000, 1_001, 999_000, 999_999, 1_000_000, 1_000_001};
+        for (var type : List.of(ColumnType.timestampMicros(), ColumnType.timestampMillis())) {
+            long[] values = type.kind() == ColumnType.Kind.TIMESTAMP_MILLIS
+                    ? Arrays.stream(micros).map(value -> Math.floorDiv(value, 1000)).toArray() : micros;
+            Column column = Column.longs("ts", type, values, new BitSet());
+            Path file = temp.resolve(type.kind() + ".orc");
+            OrcColumnWriter.write(file, column, OrcColumnWriter.defaultCandidate());
+            assertEquals(column, OrcTableReader.read(file, new SampleSpec(values.length, 3), List.of()).column("ts"));
+        }
+    }
 
     @Test
     void projectsAColumnAfterAnUnselectedPayload() throws IOException {

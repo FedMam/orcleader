@@ -29,7 +29,6 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.Objects;
 
 /**
@@ -153,11 +152,10 @@ public final class OrcColumnWriter {
      * without converting through a local zone or its daylight-saving gaps.
      */
     private static void storeTimestamp(TimestampColumnVector vector, int index, long epochMicros) {
-        long seconds = Math.floorDiv(epochMicros, 1_000_000L);
-        long microsOfSecond = Math.floorMod(epochMicros, 1_000_000L);
-        int nanos = (int) (microsOfSecond * 1_000L);
-        vector.time[index] = Instant.ofEpochSecond(seconds, nanos).toEpochMilli();
-        vector.nanos[index] = nanos;
+        // ORC truncates milliseconds to seconds when writing. Keep the fractional
+        // part signed so values between -1 second and zero retain their sign.
+        vector.time[index] = epochMicros / 1_000L;
+        vector.nanos[index] = (int) (epochMicros % 1_000_000L) * 1_000;
     }
 
     /** Convenience for tests and callers that want a sane default candidate. */

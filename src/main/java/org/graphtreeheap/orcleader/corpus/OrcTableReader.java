@@ -231,7 +231,11 @@ public final class OrcTableReader {
 
         private static long timestampMicros(TimestampColumnVector timestamps, int index) throws IOException {
             requirePrecision(timestamps, index, 1_000);
-            long seconds = Math.floorDiv(timestamps.time[index], 1_000L);
+            // C++ ORC writers can expose a signed fractional part before the epoch.
+            // Only the canonical, nonnegative-nanos representation needs floor division.
+            long seconds = timestamps.nanos[index] < 0
+                    ? timestamps.time[index] / 1_000L
+                    : Math.floorDiv(timestamps.time[index], 1_000L);
             return seconds * 1_000_000L + timestamps.nanos[index] / 1_000L;
         }
 

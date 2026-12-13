@@ -1,5 +1,10 @@
 package org.graphtreeheap.orcleader.cli;
 
+import org.graphtreeheap.orcleader.plan.PlannerConfig;
+import org.graphtreeheap.orcleader.plan.ParquetPlanner;
+import org.graphtreeheap.orcleader.plan.PlanIO;
+import org.graphtreeheap.orcleader.plan.PlanExplanation;
+import org.graphtreeheap.orcleader.report.ReportFiles;
 import org.apache.orc.CompressionKind;
 import org.apache.orc.OrcFile;
 import org.graphtreeheap.orcleader.bench.CodecSpec;
@@ -25,7 +30,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** {@code orcleader matrix} — the M0 measurement harness entry point. */
+/** CLI entry point for analysis, measurements and Parquet planning. */
 public final class Main {
 
     private Main() {
@@ -58,6 +63,8 @@ public final class Main {
         return switch (args[0]) {
             case "matrix" -> runMatrix(args);
             case "oracle" -> runOracle(args);
+            case "plan" -> runPlan(args);
+            case "explain" -> runExplain(args);
             case "analyze" -> runAnalyze(args);
             default -> {
                 System.err.println("unknown command: " + args[0]);
@@ -185,14 +192,14 @@ public final class Main {
             }
         }
         if (input == null) throw new IllegalArgumentException("--input is required");
-        checkOracleOutput(input, out);
+        ReportFiles.requireDistinct(input, out);
         var config = new org.graphtreeheap.orcleader.bench.OracleRunner.Config(defaults.parquetCodecs(),
                 defaults.orcCandidates(), defaults.layouts(),
                 new org.graphtreeheap.orcleader.bench.TimingProtocol(warmups, repetitions),
                 maxRows, maxBytes, maxCandidates, maxMillis);
         var report = new org.graphtreeheap.orcleader.bench.OracleRunner(config).run(input,
                 csvOptions(input, csvDelimiter, csvHeader, keepEmpty), scratch);
-        writeOracleReport(input, out, org.graphtreeheap.orcleader.report.Json.pretty(report));
+        ReportFiles.write(input, out, org.graphtreeheap.orcleader.report.Json.pretty(report));
         System.out.println("wrote " + out);
         boolean complete = ((List<?>) report.get("formats")).stream()
                 .allMatch(value -> Boolean.TRUE.equals(((java.util.Map<?, ?>) value).get("complete")));
@@ -200,26 +207,56 @@ public final class Main {
         return complete ? 0 : 1;
     }
 
-    private static void checkOracleOutput(Path input, Path output) throws IOException {
-        if (Files.exists(output) && Files.isSameFile(input, output)) {
-            throw new IOException("oracle input and report output refer to the same file");
+    private static int runPlan(String[] args) throws IOException {
+        Path input = null, output = Path.of("target", "plan.json"), oracle = null, temp = Path.of("target", "plan-tmp");
+        var defaults = PlannerConfig.defaults(temp);
+        int rows = defaults.sample().maxRows(), windows = defaults.sample().windows();
+        int candidates = defaults.maxAlternativeEvaluations(), groupProbes = defaults.maxGroupProbes();
+        long bytes = defaults.maxSampleBytes(), millis = defaults.maxMillis();
+        boolean fullScan = false, header = false, keepEmpty = false;
+        Character csvDelimiter = null;
+        for (int i = 1; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "--input", "-i" -> {
+                    if (input != null) throw new IllegalArgumentException("plan accepts one input");
+                    input = Path.of(requireValue(args, ++i, arg));
+                }
+                case "--out", "-o" -> output = Path.of(requireValue(args, ++i, arg));
+                case "--oracle" -> oracle = Path.of(requireValue(args, ++i, arg));
+                case "--temp-dir" -> temp = Path.of(requireValue(args, ++i, arg));
+                case "--sample-rows" -> rows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--windows" -> windows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-sample-bytes" -> bytes = Long.parseLong(requireValue(args, ++i, arg));
+                case "--max-candidates" -> candidates = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--max-millis" -> millis = Long.parseLong(requireValue(args, ++i, arg));
+                case "--group-probes" -> groupProbes = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--full-scan" -> fullScan = true;
+                case "--csv-header" -> header = true;
+                case "--csv-delimiter" -> csvDelimiter = delimiter(requireValue(args, ++i, arg));
+                case "--keep-empty" -> keepEmpty = true;
+                case "--help", "-h" -> { printUsage(System.out); return 0; }
+                default -> throw new IllegalArgumentException("unknown plan option: " + arg);
+            }
         }
+        if (input == null) throw new IllegalArgumentException("--input is required");
+        ReportFiles.requireDistinct(input, output);
+        if (oracle != null) ReportFiles.requireDistinct(oracle, output);
+        var config = new PlannerConfig(new SampleSpec(rows, windows), bytes,
+                defaults.layouts(), defaults.codecs(), groupProbes, candidates, millis, fullScan,
+                csvOptions(input, csvDelimiter, header, keepEmpty), temp);
+        var plan = new ParquetPlanner(config).run(input, oracle);
+        PlanIO.write(plan, output);
+        System.out.print(PlanExplanation.render(plan));
+        System.out.println("wrote " + output);
+        return 0;
     }
 
-    private static void writeOracleReport(Path input, Path output, String report) throws IOException {
-        checkOracleOutput(input, output);
-        Path target = output.toAbsolutePath();
-        Files.createDirectories(target.getParent());
-        Path temporary = Files.createTempFile(target.getParent(), ".oracle-report-", ".tmp");
-        try {
-            Files.writeString(temporary, report);
-            checkOracleOutput(input, output);
-            // Replacing a directory entry cannot truncate a hardlink/symlink target.
-            Files.move(temporary, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+    private static int runExplain(String[] args) throws IOException {
+        if (args.length != 3 || !args[1].equals("--plan")) throw new IllegalArgumentException("usage: explain --plan <file>");
+        var plan = PlanIO.read(Path.of(args[2]));
+        System.out.print(PlanExplanation.render(plan));
+        return 0;
     }
 
     private static int runAnalyze(String[] args) throws IOException {
@@ -368,6 +405,22 @@ public final class Main {
                   orcleader analyze --input <file> [--input <file> ...] [options]
                   orcleader matrix  --input <file> [--input <file> ...] [options]
                   orcleader oracle  --input <small-file> --out <report.json> [options]
+                  orcleader plan    --input <file> --out <plan.json> [options]
+                  orcleader explain --plan <plan.json>
+
+                plan — Parquet row-group forecast and budgeted column search:
+                      --sample-rows <n>       default 16384
+                      --windows <n>           default 4
+                      --max-sample-bytes <n>  sample payload cap (default 67108864)
+                      --max-candidates <n>    alternative column evaluations (default 256)
+                      --max-millis <n>        soft search deadline (default 120000)
+                      --group-probes <n>      full groups per partial sample (default 4)
+                      --full-scan             add full-source cardinality evidence
+                      --oracle <file>         compare with a matching stage-1 oracle report
+                      --temp-dir <dir>        scratch directory (default target/plan-tmp)
+                      Baseline and final multi-column validation always run.
+                      Initial codecs: UNCOMPRESSED,SNAPPY; layouts are persisted in the plan.
+                      Incomplete search returns a verified configuration with explicit flags.
 
                 oracle — exhaustive finite whole-table measurements (Parquet and ORC):
                       --max-rows <n>          reject larger inputs (default 4096)

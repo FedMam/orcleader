@@ -50,6 +50,10 @@ public final class OracleRunner {
             if (!source.equals(RunMetadata.source(input))) throw new IOException("source changed during oracle run");
             report.put("source", source);
             report.put("csvOptions", String.valueOf(csv));
+            String name = input.getFileName().toString().toLowerCase(Locale.ROOT);
+            CsvOptions effective = name.endsWith(".parquet") || name.endsWith(".orc") ? null
+                    : csv == null ? CsvOptions.forPath(input) : csv;
+            report.put("effectiveCsvOptions", effective == null ? null : effective.toMap());
             return report;
         } finally {
             try (var files = Files.walk(temp)) {

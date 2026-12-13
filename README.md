@@ -1,12 +1,13 @@
 # orcleader
 
 Анализатор локальных CSV, Parquet и ORC и инструмент измерения вариантов записи.
-Реализованы этапы 1–2 [плана проекта](../docs/PLAN.md): эталон полных файлов
+Реализованы этапы 1–3 [плана проекта](../docs/PLAN.md): эталон полных файлов
 в конечном наборе кандидатов, воспроизводимые измерения, выборка с координатами
-и полный проход для кардинальности и роста словаря.
+и полный проход для кардинальности и роста словаря, прогноз полного Parquet
+и сохраняемый план с объяснением выбора.
 
-Прогноз размера, планировщик и конвертация по сохраняемому плану относятся
-к следующим этапам. `oracle` измеряет настоящие полные файлы малых таблиц;
+Конвертация по сохраняемому плану относится к этапу 4.
+`oracle` измеряет настоящие полные файлы малых таблиц;
 его результат — минимум объявленного набора при полном успешном переборе.
 Путь отчёта не может ссылаться на входной файл. Вложенная схема, включая пустой
 `struct`, отклоняется до чтения значений. Полный проход CSV использует батчи
@@ -21,6 +22,8 @@ mvn test
 python3 scripts/run.py --help
 python3 scripts/run.py analyze --input ../orcleader-datasets/synthetic/regression/timestamps_supported.orc --full-scan
 python3 scripts/run.py oracle --input ../orcleader-datasets/synthetic/regression/timestamps_supported.parquet --out target/oracle.json
+python3 scripts/run.py plan --input ../orcleader-datasets/synthetic/regression/monotonic.parquet --out target/plan.json
+python3 scripts/run.py explain --plan target/plan.json
 ```
 
 `run.py` использует classpath, созданный Surefire при `mvn test`, и запускает JVM
@@ -28,7 +31,7 @@ python3 scripts/run.py oracle --input ../orcleader-datasets/synthetic/regression
 Сам CLI не устанавливает максимальную память JVM. Python нужен только скриптам запуска
 и проверок; основной код написан на Java.
 
-## Проверки этапов 1–2
+## Проверки этапов 1–3
 
 Корпус расположен в соседнем `orcleader-datasets`; его источники, lock-файл,
 генераторы, контрольные суммы и зависимости описаны в его README.
@@ -38,11 +41,20 @@ mvn test
 python3 scripts/check_corpus.py
 # В закреплённом Python-окружении корпуса с PyArrow 21.0.0:
 ../orcleader-datasets/.venv/bin/python scripts/check_oracle.py
+../orcleader-datasets/.venv/bin/python scripts/test_check_plan.py
+../orcleader-datasets/.venv/bin/python scripts/check_plan.py
 ```
 
 Путь `.venv` в примере условный: используйте окружение, созданное по инструкции
 корпуса. Для независимой проверки его файлов выполните в каталоге корпуса
 `python scripts/verify.py`; для прежней проверки выборок — `python scripts/smoke.py --all`.
+
+Параметры `plan`, модель данных/индексов/footer, бюджеты, формат JSON,
+сравнение с полным эталоном и ограничения описаны в [протоколе этапа 3](docs/STAGE-3.md).
+Поиск жадный по колонкам при фиксированном размещении; полного перебора сочетаний
+он не обещает. Проверка записи по выборке явно отделена от полного измерения.
+Текущая версия модели — `row-group-probes-v2`; планы с моделью
+`row-group-probes-v1` нужно построить заново.
 
 Артефакты воспроизводимых проверок:
 

@@ -55,12 +55,24 @@ public final class ParquetTableReader {
     }
 
     public static void scan(Path path, List<String> columns, TableConsumer sink) throws IOException {
-        read(path, new SampleSpec(1024, 1), columns, DEFAULT_MAX_ROW_GROUP_BYTES,
-                Objects.requireNonNull(sink));
+        scan(path, columns, DEFAULT_MAX_ROW_GROUP_BYTES, sink);
+    }
+
+    public static void scan(Path path, List<String> columns, long maxRowGroupBytes, TableConsumer sink) throws IOException {
+        read(path, new SampleSpec(1024, 1), columns, maxRowGroupBytes, Objects.requireNonNull(sink));
+    }
+
+    public static void scan(Path path, List<String> columns, long maxRowGroupBytes, long maxBatchBytes, TableConsumer sink) throws IOException {
+        read(path, new SampleSpec(1024, 1), columns, maxRowGroupBytes, Objects.requireNonNull(sink), maxBatchBytes);
     }
 
     private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
                               long maxRowGroupBytes, TableConsumer sink) throws IOException {
+        return read(path, sample, selectedColumns, maxRowGroupBytes, sink, Long.MAX_VALUE);
+    }
+
+    private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
+                              long maxRowGroupBytes, TableConsumer sink, long maxBatchBytes) throws IOException {
         Objects.requireNonNull(path, "path");
         if (maxRowGroupBytes < 1) {
             throw new IllegalArgumentException("maxRowGroupBytes must be positive");
@@ -77,7 +89,10 @@ public final class ParquetTableReader {
                     fields.stream().map(field -> (Type) field.primitive()).toList());
             file.setRequestedSchema(projection);
 
-            int maxRows = sample.maxRows();
+            long header = 64L * fields.size(), minimumRow = 16L * fields.size();
+            if (maxBatchBytes < header + minimumRow) throw new IOException("decoded batch cannot fit byte budget");
+            int maxRows = sink == null ? sample.maxRows() : (int) Math.min(sample.maxRows(), (maxBatchBytes - header) / minimumRow);
+            long payload = header;
             List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
             for (Field field : fields) {
                 buffers.add(new ColumnBuffer(field, maxRows));
@@ -131,6 +146,25 @@ public final class ParquetTableReader {
                         if (group == null) {
                             break;
                         }
+                        if (sink != null && maxBatchBytes != Long.MAX_VALUE) {
+                            long rowBytes = minimumRow;
+                            for (Field field : fields) {
+                                if (group.getFieldRepetitionCount(field.index()) != 0 && (field.primitive().getPrimitiveTypeName() == PrimitiveType.PrimitiveTypeName.BINARY
+                                        || field.primitive().getPrimitiveTypeName() == PrimitiveType.PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY)) {
+                                    rowBytes = Math.addExact(rowBytes, 24L + group.getBinary(field.index(), 0).length());
+                                } else if (group.getFieldRepetitionCount(field.index()) != 0 && field.type().isDecimal()) {
+                                    rowBytes = Math.addExact(rowBytes, 40L);
+                                }
+                            }
+                            if (rowBytes > maxBatchBytes - header) throw new IOException("decoded row exceeds batch byte budget");
+                            if (rowBytes > maxBatchBytes - payload) {
+                                List<Column> batch = new ArrayList<>();
+                                for (ColumnBuffer buffer : buffers) batch.add(buffer.toColumn(sampled));
+                                sink.accept(Table.of(batch)); sampled = 0; payload = header;
+                                for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                            }
+                            payload += rowBytes;
+                        }
                         for (ColumnBuffer buffer : buffers) {
                             buffer.set(sampled, group);
                         }
@@ -139,7 +173,7 @@ public final class ParquetTableReader {
                             List<Column> batch = new ArrayList<>();
                             for (ColumnBuffer buffer : buffers) batch.add(buffer.toColumn(sampled));
                             sink.accept(Table.of(batch));
-                            sampled = 0;
+                            sampled = 0; payload = header;
                             for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
                         }
                     }
@@ -277,6 +311,7 @@ public final class ParquetTableReader {
             int index = field.index();
             if (group.getFieldRepetitionCount(index) == 0) {
                 nulls.set(row);
+                if (values instanceof byte[][] arrays) arrays[row] = null;
                 return;
             }
             switch (field.type().kind()) {

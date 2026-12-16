@@ -100,19 +100,24 @@ public final class ParquetColumnWriter {
     }
 
     static void writeValue(ColumnWriter writer, Column column, int row) {
+        writeValue(writer, column, row, 1);
+    }
+
+    public static void writeValue(ColumnWriter writer, Column column, int row, int definitionLevel) {
         if (column.isNull(row)) {
+            if (definitionLevel == 0) throw new IllegalArgumentException("null in required field: " + column.name());
             writer.writeNull(0, 0);
             return;
         }
         switch (column.type().kind()) {
-            case BOOLEAN -> writer.write(column.booleanValue(row), 0, 1);
-            case INT32, DATE -> writer.write(column.intValue(row), 0, 1);
-            case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> writer.write(column.longValue(row), 0, 1);
-            case FLOAT -> writer.write(column.floatValue(row), 0, 1);
-            case DOUBLE -> writer.write(column.doubleValue(row), 0, 1);
+            case BOOLEAN -> writer.write(column.booleanValue(row), 0, definitionLevel);
+            case INT32, DATE -> writer.write(column.intValue(row), 0, definitionLevel);
+            case INT64, TIMESTAMP_MILLIS, TIMESTAMP_MICROS -> writer.write(column.longValue(row), 0, definitionLevel);
+            case FLOAT -> writer.write(column.floatValue(row), 0, definitionLevel);
+            case DOUBLE -> writer.write(column.doubleValue(row), 0, definitionLevel);
             case STRING, BINARY -> writer.write(
-                    Binary.fromConstantByteArray(column.bytesValue(row)), 0, 1);
-            case DECIMAL -> writeDecimal(writer, column, row);
+                    Binary.fromConstantByteArray(column.bytesValue(row)), 0, definitionLevel);
+            case DECIMAL -> writeDecimal(writer, column, row, definitionLevel);
         }
     }
 
@@ -121,15 +126,15 @@ public final class ParquetColumnWriter {
      * BINARY (up to 38). Using the narrowest legal physical type keeps the
      * measurement honest: a DECIMAL(7,2) column is not 16 bytes per value.
      */
-    private static void writeDecimal(ColumnWriter writer, Column column, int row) {
+    private static void writeDecimal(ColumnWriter writer, Column column, int row, int definitionLevel) {
         java.math.BigInteger unscaled = new java.math.BigInteger(column.bytesValue(row));
         int precision = column.type().precision();
         if (precision <= 9) {
-            writer.write(unscaled.intValueExact(), 0, 1);
+            writer.write(unscaled.intValueExact(), 0, definitionLevel);
         } else if (precision <= 18) {
-            writer.write(unscaled.longValueExact(), 0, 1);
+            writer.write(unscaled.longValueExact(), 0, definitionLevel);
         } else {
-            writer.write(Binary.fromConstantByteArray(column.bytesValue(row)), 0, 1);
+            writer.write(Binary.fromConstantByteArray(column.bytesValue(row)), 0, definitionLevel);
         }
     }
 
@@ -138,7 +143,7 @@ public final class ParquetColumnWriter {
         return new MessageType("orcleader", type);
     }
 
-    static PrimitiveType primitiveFor(String name, ColumnType type) {
+    public static PrimitiveType primitiveFor(String name, ColumnType type) {
         PrimitiveType.PrimitiveTypeName physical = switch (type.kind()) {
             case BOOLEAN -> PrimitiveType.PrimitiveTypeName.BOOLEAN;
             case INT32, DATE -> PrimitiveType.PrimitiveTypeName.INT32;

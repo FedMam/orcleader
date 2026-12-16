@@ -34,7 +34,7 @@ public final class PlanIO {
         validate(plan);
         return plan;
     }
-    static com.fasterxml.jackson.databind.JsonNode readJson(Path path) throws IOException {
+    public static com.fasterxml.jackson.databind.JsonNode readJson(Path path) throws IOException {
         byte[] bytes;
         try (var input = Files.newInputStream(path)) { bytes = input.readNBytes(MAX_BYTES + 1); }
         if (bytes.length > MAX_BYTES) throw new IOException("plan exceeds JSON size limit");

@@ -25,7 +25,7 @@ import org.graphtreeheap.orcleader.table.ColumnType;
  * byte-stream-split; DELTA and dictionary fallback require a factory. This is
  * the minimal hook that makes "every feasible (encoding, codec) pair" real.
  */
-final class FixedValuesWriterFactory implements ValuesWriterFactory {
+public final class FixedValuesWriterFactory implements ValuesWriterFactory {
 
     private final Encoding encoding;
     private final ColumnType columnType;
@@ -34,7 +34,7 @@ final class FixedValuesWriterFactory implements ValuesWriterFactory {
     private final int dictionaryPageSize;
     private final ByteBufferAllocator allocator;
 
-    FixedValuesWriterFactory(Encoding encoding, ColumnType columnType, int initialSize,
+    public FixedValuesWriterFactory(Encoding encoding, ColumnType columnType, int initialSize,
                              int pageSize, int dictionaryPageSize, ByteBufferAllocator allocator) {
         this.encoding = encoding;
         this.columnType = columnType;

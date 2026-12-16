@@ -61,6 +61,7 @@ public final class Main {
             return args.length == 0 ? 2 : 0;
         }
         return switch (args[0]) {
+            case "convert", "verify" -> ConversionCli.run(args);
             case "matrix" -> runMatrix(args);
             case "oracle" -> runOracle(args);
             case "plan" -> runPlan(args);
@@ -407,6 +408,9 @@ public final class Main {
                   orcleader oracle  --input <small-file> --out <report.json> [options]
                   orcleader plan    --input <file> --out <plan.json> [options]
                   orcleader explain --plan <plan.json>
+                  orcleader convert --plan <plan.json> --out <new.parquet> [options]
+                  orcleader verify  --plan <plan.json> --file <result.parquet> [options]
+                  Use convert --help or verify --help for conversion options.
 
                 plan — Parquet row-group forecast and budgeted column search:
                       --sample-rows <n>       default 16384

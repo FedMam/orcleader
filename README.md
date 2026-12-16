@@ -1,12 +1,12 @@
 # orcleader
 
 Анализатор локальных CSV, Parquet и ORC и инструмент измерения вариантов записи.
-Реализованы этапы 1–3 [плана проекта](../docs/PLAN.md): эталон полных файлов
+Реализованы этапы 1–4 [плана проекта](../docs/PLAN.md): эталон полных файлов
 в конечном наборе кандидатов, воспроизводимые измерения, выборка с координатами
 и полный проход для кардинальности и роста словаря, прогноз полного Parquet
 и сохраняемый план с объяснением выбора.
 
-Конвертация по сохраняемому плану относится к этапу 4.
+Добавлены потоковый `convert` по плану Parquet и независимый `verify` полного результата.
 `oracle` измеряет настоящие полные файлы малых таблиц;
 его результат — минимум объявленного набора при полном успешном переборе.
 Путь отчёта не может ссылаться на входной файл. Вложенная схема, включая пустой
@@ -24,6 +24,8 @@ python3 scripts/run.py analyze --input ../orcleader-datasets/synthetic/regressio
 python3 scripts/run.py oracle --input ../orcleader-datasets/synthetic/regression/timestamps_supported.parquet --out target/oracle.json
 python3 scripts/run.py plan --input ../orcleader-datasets/synthetic/regression/monotonic.parquet --out target/plan.json
 python3 scripts/run.py explain --plan target/plan.json
+python3 scripts/run.py convert --plan target/plan.json --out target/converted.parquet
+python3 scripts/run.py verify --plan target/plan.json --file target/converted.parquet
 ```
 
 `run.py` использует classpath, созданный Surefire при `mvn test`, и запускает JVM
@@ -31,7 +33,7 @@ python3 scripts/run.py explain --plan target/plan.json
 Сам CLI не устанавливает максимальную память JVM. Python нужен только скриптам запуска
 и проверок; основной код написан на Java.
 
-## Проверки этапов 1–3
+## Проверки этапов 1–4
 
 Корпус расположен в соседнем `orcleader-datasets`; его источники, lock-файл,
 генераторы, контрольные суммы и зависимости описаны в его README.
@@ -43,6 +45,7 @@ python3 scripts/check_corpus.py
 ../orcleader-datasets/.venv/bin/python scripts/check_oracle.py
 ../orcleader-datasets/.venv/bin/python scripts/test_check_plan.py
 ../orcleader-datasets/.venv/bin/python scripts/check_plan.py
+../orcleader-datasets/.venv/bin/python scripts/check_convert.py
 ```
 
 Путь `.venv` в примере условный: используйте окружение, созданное по инструкции
@@ -75,3 +78,8 @@ NULL, словарный fallback, несколько групп и stripe, не
 лимиты, редкие значения вне выборки и отрицательные timestamp.
 
 Подробные условия: [протокол этапов 1–2](docs/STAGES-1-2.md).
+
+Потоковая конвертация, политика сохранения схемы/метаданных, явная схема CSV,
+лимиты памяти, безопасная публикация и отчёт о проверке описаны в
+[протоколе этапа 4](docs/STAGE-4.md). Существующие выходные файлы не заменяются.
+Выходной ORC остаётся этапом 5.

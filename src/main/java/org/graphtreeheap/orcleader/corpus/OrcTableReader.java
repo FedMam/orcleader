@@ -54,8 +54,17 @@ public final class OrcTableReader {
         read(path, new SampleSpec(1024, 1), columns, Objects.requireNonNull(sink));
     }
 
+    public static void scan(Path path, List<String> columns, long maxBatchBytes, TableConsumer sink) throws IOException {
+        read(path, new SampleSpec(1024, 1), columns, Objects.requireNonNull(sink), maxBatchBytes);
+    }
+
     private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
                               TableConsumer sink) throws IOException {
+        return read(path, sample, selectedColumns, sink, Long.MAX_VALUE);
+    }
+
+    private static Table read(Path path, SampleSpec sample, List<String> selectedColumns,
+                              TableConsumer sink, long maxBatchBytes) throws IOException {
         Objects.requireNonNull(path, "path");
         Configuration conf = new Configuration();
         org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
@@ -68,7 +77,6 @@ public final class OrcTableReader {
 
             Set<String> wanted = selectedColumns == null || selectedColumns.isEmpty()
                     ? null : new LinkedHashSet<>(selectedColumns);
-            boolean millisecondTimestamps = usesMillisecondTimestamps(reader);
             List<Field> fields = new ArrayList<>();
             boolean[] included = new boolean[schema.getMaximumId() + 1];
             included[schema.getId()] = true;
@@ -80,9 +88,7 @@ public final class OrcTableReader {
                     continue;
                 }
                 ColumnType type = mapType(field);
-                if (type != null && type.isTimestamp() && (millisecondTimestamps || usesMillisecondTimestamps(reader, TIMESTAMP_UNIT_KEY + "." + name))) {
-                    type = ColumnType.timestampMillis();
-                }
+                if (type != null && type.isTimestamp()) type = timestampType(reader, name);
                 if (type == null) {
                     LOG.warning("skipping ORC column '" + name
                             + "' of unsupported type " + field.getCategory());
@@ -100,9 +106,13 @@ public final class OrcTableReader {
                 throw new IOException("ORC file has no rows: " + path);
             }
             int windows = (int) Math.min(sample.windows(), Math.max(1, totalRows));
+            long header = 64L * fields.size(), minimumRow = 16L * fields.size();
+            if (maxBatchBytes < header + minimumRow) throw new IOException("decoded batch cannot fit byte budget");
+            int capacity = sink == null ? sample.maxRows() : (int) Math.min(sample.maxRows(), (maxBatchBytes - header) / minimumRow);
+            long payload = header;
             List<ColumnBuffer> buffers = new ArrayList<>(fields.size());
             for (Field field : fields) {
-                buffers.add(new ColumnBuffer(field, sample.maxRows()));
+                buffers.add(new ColumnBuffer(field, capacity));
             }
 
             List<Integer> windowStarts = new ArrayList<>();
@@ -123,23 +133,41 @@ public final class OrcTableReader {
                         break;
                     }
                     rows.seekToRow(start);
-                    VectorizedRowBatch batch = schema.createRowBatch();
+                    VectorizedRowBatch batch = schema.createRowBatch(maxBatchBytes == Long.MAX_VALUE ? 1024 : 1);
                     int windowStart = sampled;
                     long taken = 0;
                     while (taken < quota && rows.nextBatch(batch)) {
                         int rowCount = (int) Math.min(batch.size, quota - taken);
                         for (int r = 0; r < rowCount; r++) {
+                            if (sink != null && maxBatchBytes != Long.MAX_VALUE) {
+                                long rowBytes = minimumRow;
+                                for (Field field : fields) {
+                                    var vector = batch.cols[field.index()]; int index = vector.isRepeating ? 0 : r;
+                                    if (vector.noNulls || !vector.isNull[index]) {
+                                        if (vector instanceof BytesColumnVector bytes) rowBytes = Math.addExact(rowBytes, 24L + bytes.length[index]);
+                                        else if (field.type().isDecimal()) rowBytes = Math.addExact(rowBytes, 40L);
+                                    }
+                                }
+                                if (rowBytes > maxBatchBytes - header) throw new IOException("decoded row exceeds batch byte budget");
+                                if (rowBytes > maxBatchBytes - payload) {
+                                    List<Column> chunk = new ArrayList<>();
+                                    for (ColumnBuffer buffer : buffers) chunk.add(buffer.toColumn(sampled));
+                                    sink.accept(Table.of(chunk)); sampled = 0; payload = header;
+                                    for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                                }
+                                payload += rowBytes;
+                            }
                             for (ColumnBuffer buffer : buffers) {
                                 // `sampled` is the destination row in our own arrays;
                                 // `r` is the row inside the current ORC batch.
                                 buffer.set(sampled, r, batch);
                             }
                             sampled++;
-                            if (sink != null && sampled == sample.maxRows()) {
+                            if (sink != null && sampled == capacity) {
                                 List<Column> chunk = new ArrayList<>();
                                 for (ColumnBuffer buffer : buffers) chunk.add(buffer.toColumn(sampled));
                                 sink.accept(Table.of(chunk));
-                                sampled = 0;
+                                sampled = 0; payload = header;
                                 for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
                             }
                         }
@@ -164,6 +192,11 @@ public final class OrcTableReader {
             }
             return Table.of(columns, totalRows, windowStarts).withSampleWindows(positions);
         }
+    }
+
+    public static ColumnType timestampType(Reader reader, String name) {
+        return usesMillisecondTimestamps(reader) || usesMillisecondTimestamps(reader, TIMESTAMP_UNIT_KEY + "." + name)
+                ? ColumnType.timestampMillis() : ColumnType.timestampMicros();
     }
 
     private static boolean usesMillisecondTimestamps(Reader reader) {
@@ -226,8 +259,9 @@ public final class OrcTableReader {
             // Indexing with batchRow would read unset entries and, for
             // BytesColumnVector, dereference a null buffer.
             int index = vector.isRepeating ? 0 : batchRow;
-            if (vector.isNull[index]) {
+            if (!vector.noNulls && vector.isNull[index]) {
                 nulls.set(row);
+                if (values instanceof byte[][] arrays) arrays[row] = null;
                 return;
             }
             switch (field.type().kind()) {

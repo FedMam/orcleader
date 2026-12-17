@@ -52,6 +52,10 @@ record ConversionSchema(MessageType parquet, Map<String, String> metadata) {
             if (plan.source().csvOptions() != null) throw new IOException("native source has CSV settings");
             try (var reader = OrcFile.createReader(path, OrcFile.readerOptions(new Configuration()).useUTCTimestamp(true))) {
                 var schema = reader.getSchema();
+                if (reader.getColumnEncryptionKeys().length > 0) throw new IOException("encrypted ORC conversion is not supported");
+                if (!schema.getAttributeNames().isEmpty() || schema.getChildren().stream().anyMatch(f -> !f.getAttributeNames().isEmpty())) {
+                    throw new IOException("ORC type attributes require an explicit semantic mapping");
+                }
                 for (var stripe : reader.getStripes()) if (stripe.getLength() > options.maxDecodeGroupBytes()) throw new IOException("ORC stripe exceeds decode byte limit");
                 for (var stripeStats : reader.getStripeStatistics()) {
                     long variableBytes = 0;

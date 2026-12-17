@@ -68,7 +68,7 @@ public final class OrcTableReader {
         Objects.requireNonNull(path, "path");
         Configuration conf = new Configuration();
         org.apache.hadoop.fs.Path hadoopPath = new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString());
-        try (Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf).useUTCTimestamp(true))) {
+        try (Reader reader = OrcFile.createReader(hadoopPath, OrcFile.readerOptions(conf).useUTCTimestamp(true).convertToProlepticGregorian(true))) {
             TypeDescription schema = reader.getSchema();
             List<TypeDescription> children = schema.getChildren();
             if (children == null || children.isEmpty()) {

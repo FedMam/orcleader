@@ -8,18 +8,23 @@ import java.util.*;
 
 /** Full decoded column streams, framed by null marker and byte length; independent of batch boundaries. */
 final class DataDigest {
-    private final ParquetPlan plan;
+    private final long expectedRows;
+    private final List<ParquetPlan.Field> schema;
     private final MessageDigest[] columns;
     private long rows;
     DataDigest(ParquetPlan plan) {
-        this.plan = plan; columns = new MessageDigest[plan.schema().size()];
+        this(plan.source(), plan.schema());
+    }
+    DataDigest(ParquetPlan.Source source, List<ParquetPlan.Field> schema) {
+        this.expectedRows = source.rows(); this.schema = List.copyOf(schema);
+        columns = new MessageDigest[schema.size()];
         try { for (int c = 0; c < columns.length; c++) columns[c] = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
     void accept(Table batch) throws IOException {
-        if (batch.columns().size() != columns.length || batch.rowCount() > plan.source().rows() - rows) throw new IOException("unexpected schema/row count");
+        if (batch.columns().size() != columns.length || batch.rowCount() > expectedRows - rows) throw new IOException("unexpected schema/row count");
         for (int c = 0; c < columns.length; c++) {
-            var column = batch.columns().get(c); var field = plan.schema().get(c); var hash = columns[c];
+            var column = batch.columns().get(c); var field = schema.get(c); var hash = columns[c];
             if (!column.name().equals(field.name()) || !column.type().equals(field.type().columnType())) throw new IOException("decoded schema mismatch: " + field.name());
             for (int row = 0; row < batch.rowCount(); row++) {
                 hash.update((byte) (column.isNull(row) ? 0 : 1));
@@ -37,7 +42,7 @@ final class DataDigest {
         rows += batch.rowCount();
     }
     Result finish() throws IOException {
-        if (rows != plan.source().rows()) throw new IOException("decoded row count differs from the plan");
+        if (rows != expectedRows) throw new IOException("decoded row count differs from the plan");
         return new Result(rows, Arrays.stream(columns).map(d -> HexFormat.of().formatHex(d.digest())).toList());
     }
     private static void number(MessageDigest hash, long value, int bytes) {

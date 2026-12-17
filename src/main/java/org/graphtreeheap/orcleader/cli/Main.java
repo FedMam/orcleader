@@ -1,6 +1,8 @@
 package org.graphtreeheap.orcleader.cli;
 
 import org.graphtreeheap.orcleader.plan.PlannerConfig;
+import org.graphtreeheap.orcleader.plan.OrcPlanner;
+import org.graphtreeheap.orcleader.plan.OrcPlanIO;
 import org.graphtreeheap.orcleader.plan.ParquetPlanner;
 import org.graphtreeheap.orcleader.plan.PlanIO;
 import org.graphtreeheap.orcleader.plan.PlanExplanation;
@@ -210,11 +212,12 @@ public final class Main {
 
     private static int runPlan(String[] args) throws IOException {
         Path input = null, output = Path.of("target", "plan.json"), oracle = null, temp = Path.of("target", "plan-tmp");
+        String format = "parquet";
         var defaults = PlannerConfig.defaults(temp);
         int rows = defaults.sample().maxRows(), windows = defaults.sample().windows();
         int candidates = defaults.maxAlternativeEvaluations(), groupProbes = defaults.maxGroupProbes();
         long bytes = defaults.maxSampleBytes(), millis = defaults.maxMillis();
-        boolean fullScan = false, header = false, keepEmpty = false;
+        boolean fullScan = false, header = false, keepEmpty = false, sampleRowsSet = false;
         Character csvDelimiter = null;
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
@@ -224,9 +227,10 @@ public final class Main {
                     input = Path.of(requireValue(args, ++i, arg));
                 }
                 case "--out", "-o" -> output = Path.of(requireValue(args, ++i, arg));
+                case "--format" -> format = requireValue(args, ++i, arg).toLowerCase(java.util.Locale.ROOT);
                 case "--oracle" -> oracle = Path.of(requireValue(args, ++i, arg));
                 case "--temp-dir" -> temp = Path.of(requireValue(args, ++i, arg));
-                case "--sample-rows" -> rows = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--sample-rows" -> { rows = Integer.parseInt(requireValue(args, ++i, arg)); sampleRowsSet = true; }
                 case "--windows" -> windows = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--max-sample-bytes" -> bytes = Long.parseLong(requireValue(args, ++i, arg));
                 case "--max-candidates" -> candidates = Integer.parseInt(requireValue(args, ++i, arg));
@@ -243,9 +247,18 @@ public final class Main {
         if (input == null) throw new IllegalArgumentException("--input is required");
         ReportFiles.requireDistinct(input, output);
         if (oracle != null) ReportFiles.requireDistinct(oracle, output);
+        if (format.equals("orc") && !sampleRowsSet) rows = 65536;
         var config = new PlannerConfig(new SampleSpec(rows, windows), bytes,
                 defaults.layouts(), defaults.codecs(), groupProbes, candidates, millis, fullScan,
                 csvOptions(input, csvDelimiter, header, keepEmpty), temp);
+        if (format.equals("orc")) {
+            if (oracle != null) throw new IllegalArgumentException("--oracle comparison currently requires Parquet; ORC search evidence is in trials");
+            var orcPlan = new OrcPlanner(config).run(input);
+            OrcPlanIO.write(orcPlan, output);
+            System.out.print(OrcPlanIO.explain(orcPlan));
+            System.out.println("wrote " + output); return 0;
+        }
+        if (!format.equals("parquet")) throw new IllegalArgumentException("unsupported output format: " + format);
         var plan = new ParquetPlanner(config).run(input, oracle);
         PlanIO.write(plan, output);
         System.out.print(PlanExplanation.render(plan));
@@ -255,6 +268,9 @@ public final class Main {
 
     private static int runExplain(String[] args) throws IOException {
         if (args.length != 3 || !args[1].equals("--plan")) throw new IllegalArgumentException("usage: explain --plan <file>");
+        if (OrcPlanIO.isOrc(Path.of(args[2]))) {
+            System.out.print(OrcPlanIO.explain(OrcPlanIO.read(Path.of(args[2])))); return 0;
+        }
         var plan = PlanIO.read(Path.of(args[2]));
         System.out.print(PlanExplanation.render(plan));
         return 0;
@@ -408,22 +424,24 @@ public final class Main {
                   orcleader oracle  --input <small-file> --out <report.json> [options]
                   orcleader plan    --input <file> --out <plan.json> [options]
                   orcleader explain --plan <plan.json>
-                  orcleader convert --plan <plan.json> --out <new.parquet> [options]
-                  orcleader verify  --plan <plan.json> --file <result.parquet> [options]
+                  orcleader convert --plan <plan.json> --out <new.parquet|new.orc> [options]
+                  orcleader verify  --plan <plan.json> --file <result.parquet|result.orc> [options]
                   Use convert --help or verify --help for conversion options.
 
-                plan — Parquet row-group forecast and budgeted column search:
-                      --sample-rows <n>       default 16384
+                plan — Parquet column search / ORC file-wide configuration search:
+                      --format <format>       parquet (default), orc
+                      --sample-rows <n>       default 16384 (Parquet), 65536 (ORC)
                       --windows <n>           default 4
                       --max-sample-bytes <n>  sample payload cap (default 67108864)
-                      --max-candidates <n>    alternative column evaluations (default 256)
+                      --max-candidates <n>    alternative evaluations (default 256)
                       --max-millis <n>        soft search deadline (default 120000)
                       --group-probes <n>      full groups per partial sample (default 4)
                       --full-scan             add full-source cardinality evidence
-                      --oracle <file>         compare with a matching stage-1 oracle report
+                      --oracle <file>         Parquet: compare with a matching stage-1 oracle report
                       --temp-dir <dir>        scratch directory (default target/plan-tmp)
                       Baseline and final multi-column validation always run.
-                      Initial codecs: UNCOMPRESSED,SNAPPY; layouts are persisted in the plan.
+                      Parquet: UNCOMPRESSED,SNAPPY. ORC: NONE,ZSTD; 24 file-wide configurations.
+                      ORC strategies, dictionary thresholds, stripe/block/index settings are persisted.
                       Incomplete search returns a verified configuration with explicit flags.
 
                 oracle — exhaustive finite whole-table measurements (Parquet and ORC):

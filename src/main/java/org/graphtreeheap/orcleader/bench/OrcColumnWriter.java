@@ -117,27 +117,32 @@ public final class OrcColumnWriter {
     }
 
     static void fill(Column column, ColumnVector vector, int offset, int count) {
+        fill(column, vector, offset, count, 0);
+    }
+
+    static void fill(Column column, ColumnVector vector, int offset, int count, int destination) {
         if (column.hasNulls()) {
             vector.noNulls = false;
         }
         for (int i = 0; i < count; i++) {
             int row = offset + i;
+            int target = destination + i;
             if (column.isNull(row)) {
-                vector.isNull[i] = true;
+                vector.isNull[target] = true;
                 continue;
             }
             switch (column.type().kind()) {
-                case BOOLEAN -> ((LongColumnVector) vector).vector[i] = column.booleanValue(row) ? 1 : 0;
-                case INT32, DATE -> ((LongColumnVector) vector).vector[i] = column.intValue(row);
-                case INT64 -> ((LongColumnVector) vector).vector[i] = column.longValue(row);
-                case TIMESTAMP_MILLIS -> storeTimestamp((TimestampColumnVector) vector, i,
+                case BOOLEAN -> ((LongColumnVector) vector).vector[target] = column.booleanValue(row) ? 1 : 0;
+                case INT32, DATE -> ((LongColumnVector) vector).vector[target] = column.intValue(row);
+                case INT64 -> ((LongColumnVector) vector).vector[target] = column.longValue(row);
+                case TIMESTAMP_MILLIS -> storeTimestamp((TimestampColumnVector) vector, target,
                         column.longValue(row) * 1_000L);
-                case TIMESTAMP_MICROS -> storeTimestamp((TimestampColumnVector) vector, i,
+                case TIMESTAMP_MICROS -> storeTimestamp((TimestampColumnVector) vector, target,
                         column.longValue(row));
-                case FLOAT -> ((DoubleColumnVector) vector).vector[i] = column.floatValue(row);
-                case DOUBLE -> ((DoubleColumnVector) vector).vector[i] = column.doubleValue(row);
-                case STRING, BINARY -> ((BytesColumnVector) vector).setVal(i, column.bytesValue(row));
-                case DECIMAL -> ((DecimalColumnVector) vector).set(i,
+                case FLOAT -> ((DoubleColumnVector) vector).vector[target] = column.floatValue(row);
+                case DOUBLE -> ((DoubleColumnVector) vector).vector[target] = column.doubleValue(row);
+                case STRING, BINARY -> ((BytesColumnVector) vector).setVal(target, column.bytesValue(row));
+                case DECIMAL -> ((DecimalColumnVector) vector).set(target,
                         new HiveDecimalWritable(HiveDecimal.create(
                                 new BigInteger(column.bytesValue(row)), column.type().scale())));
             }

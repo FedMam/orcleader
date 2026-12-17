@@ -32,6 +32,14 @@ final class ConversionCli {
         }
         if (plan == null || output == null) throw new IllegalArgumentException(usage());
         var options = new ConversionOptions(group, decode, chunks, schema);
+        if (org.graphtreeheap.orcleader.plan.OrcPlanIO.isOrc(plan)) {
+            var report = verify ? OrcConversion.verify(plan, input, output, options) : OrcConversion.convert(plan, input, output, options);
+            System.out.print(json ? Json.pretty(report) : "verified full ORC input: " + report.get("rows") + " rows, " + report.get("fileBytes")
+                    + " bytes; baseline: " + report.get("baselineBytes") + "; saved: " + report.get("savedVsBaselineBytes")
+                    + " bytes; reduced: " + report.get("reducedVsBaseline") + "\n");
+            if (!verify && !json) System.out.println("published " + output);
+            return 0;
+        }
         var result = verify ? ParquetConversion.verify(plan, input, output, options) : ParquetConversion.convert(plan, input, output, options);
         System.out.print(json ? Json.pretty(result.toMap()) : result.summary());
         if (!verify && !json) System.out.println("published " + output);
@@ -39,14 +47,14 @@ final class ConversionCli {
     }
     static String usage() {
         return """
-                convert --plan <plan.json> --out <new.parquet> [--input <source>]
-                verify  --plan <plan.json> --file <result.parquet> [--input <source>]
+                convert --plan <plan.json> --out <new.parquet|new.orc> [--input <source>]
+                verify  --plan <plan.json> --file <result.parquet|result.orc> [--input <source>]
                   --csv-schema <json>              required explicit STRING/nullability schema for CSV
                   --max-group-bytes <n>            retained output row-group payload (default 67108864)
                   --max-decode-group-bytes <n>     Parquet decoded group / ORC stored stripe limit (default 134217728)
                   --max-column-chunks <n>          bounded footer cardinality (default 16384)
                   --json                          full verification and size report to stdout
-                Both commands perform full data verification and measure a full PLAIN/UNCOMPRESSED baseline.
+                Both commands perform full data verification and measure a format-specific full uncompressed baseline. The plan selects the output format.
                 Existing output paths are never replaced. Page/dictionary sizes are soft writer targets.
                 """;
     }

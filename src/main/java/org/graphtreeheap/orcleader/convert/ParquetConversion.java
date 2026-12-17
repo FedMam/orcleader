@@ -118,14 +118,14 @@ public final class ParquetConversion {
                 Map.of("rowGroupRows", plan.selected().layout().rowGroupRows(), "pageBytes", plan.selected().layout().pageBytes(),
                         "dictionaryBytes", plan.selected().layout().dictionaryBytes(), "columns", binding.selected().stream().map(ParquetCandidate::toString).toList()));
     }
-    private static void scan(Path input, CsvOptions csv, ConversionOptions options, TableConsumer sink) throws IOException {
+    static void scan(Path input, CsvOptions csv, ConversionOptions options, TableConsumer sink) throws IOException {
         String name = input.getFileName().toString().toLowerCase(Locale.ROOT);
         long batchBytes = Math.min(4L << 20, options.maxGroupBytes());
         if (name.endsWith(".parquet")) ParquetTableReader.scan(input, List.of(), options.maxDecodeGroupBytes(), batchBytes, sink);
         else if (name.endsWith(".orc")) OrcTableReader.scan(input, List.of(), batchBytes, sink);
         else CorpusIO.scan(input, List.of(), csv, sink);
     }
-    private record Identity(String sha, long bytes, Object fileKey, java.nio.file.attribute.FileTime modified) {
+    record Identity(String sha, long bytes, Object fileKey, java.nio.file.attribute.FileTime modified) {
         static Identity capture(Path path) throws IOException {
             var before = Files.readAttributes(path, BasicFileAttributes.class);
             if (!before.isRegularFile()) throw new IOException("expected a regular file: " + path);
@@ -136,7 +136,7 @@ public final class ParquetConversion {
         }
         void unchanged(Path path) throws IOException { if (!equals(capture(path))) throw new IOException("file changed during operation: " + path); }
     }
-    private static void remove(Path directory) throws IOException {
+    static void remove(Path directory) throws IOException {
         try (var files = Files.walk(directory)) { for (var path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path); }
     }
 }

@@ -96,7 +96,7 @@ public final class OrcConversion {
             for (var stats : reader.getStripeStatistics()) {
                 long variable = 0;
                 for (var field : reader.getSchema().getChildren()) if (field.getCategory() == TypeDescription.Category.STRING || field.getCategory() == TypeDescription.Category.BINARY) {
-                    long bytes = ConversionSchema.variableBytes(stats.getColumn(field.getId()), field.getCategory());
+                    long bytes = SourceDescription.variableBytes(stats.getColumn(field.getId()), field.getCategory());
                     if (bytes < 0 || bytes > options.maxDecodeGroupBytes() - variable) throw new IOException("ORC decoded variable data exceeds limit"); variable += bytes;
                 }
             }

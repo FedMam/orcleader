@@ -15,7 +15,7 @@ import java.util.*;
 /** Native constraints without an ORC equivalent are refused, rather than hidden in user metadata. */
 record OrcConversionSchema(TypeDescription schema, Map<String, byte[]> metadata) {
     static OrcConversionSchema admit(Path input, OrcPlan plan, ConversionOptions options) throws IOException {
-        var admitted = ConversionSchema.admit(input, plan.sourceContract(), options);
+        var admitted = SourceDescription.inspect(input, plan.source(), plan.schema(), options);
         var schema = TypeDescription.createStruct(); var metadata = new TreeMap<String, byte[]>();
         if (input.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".orc")) {
             try (Reader reader = OrcFile.createReader(new org.apache.hadoop.fs.Path(input.toAbsolutePath().toString()), OrcFile.readerOptions(new Configuration()).useUTCTimestamp(true))) {
@@ -24,7 +24,7 @@ record OrcConversionSchema(TypeDescription schema, Map<String, byte[]> metadata)
             }
         } else {
             for (int c = 0; c < plan.schema().size(); c++) {
-                var field = admitted.parquet().getType(c).asPrimitiveType(); var logical = field.getLogicalTypeAnnotation();
+                var field = admitted.fields().getType(c).asPrimitiveType(); var logical = field.getLogicalTypeAnnotation();
                 if (field.getRepetition() != Type.Repetition.OPTIONAL || field.getId() != null) {
                     throw new IOException("ORC cannot preserve required/nullability constraints or field IDs: " + field.getName());
                 }

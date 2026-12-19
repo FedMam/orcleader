@@ -13,6 +13,7 @@ import java.util.Map;
 /** Production and planning share the native streaming writer, without retaining encoded files. */
 public final class OrcStream implements AutoCloseable {
     private final Writer writer;
+    private final FSDataOutputStream stream;
     private boolean closing;
     private final java.util.List<Boolean> naturalStripes = new java.util.ArrayList<>();
     public java.util.List<Boolean> naturalStripes() { return java.util.List.copyOf(naturalStripes); }
@@ -48,13 +49,16 @@ public final class OrcStream implements AutoCloseable {
                     }
                     @Override public void preFooterWrite(OrcFile.WriterContext context) { closing = true; }
                 });
-        var stream = new FSDataOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW),
+        stream = new FSDataOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW),
                 new org.apache.hadoop.fs.FileSystem.Statistics("orcleader"));
         try {
             options.physicalWriter(new OrcPhysicalWriter(stream, options));
             writer = OrcFile.createWriter(new org.apache.hadoop.fs.Path(path.toAbsolutePath().toString()), options);
             for (var entry : metadata.entrySet()) writer.addUserMetadata(entry.getKey(), ByteBuffer.wrap(entry.getValue()));
-        } catch (IOException | RuntimeException | Error e) { stream.close(); throw e; }
+        } catch (IOException | RuntimeException | Error e) {
+            try { stream.close(); } catch (IOException | RuntimeException | Error closing) { e.addSuppressed(closing); }
+            throw e;
+        }
     }
     public void accept(Table table) throws IOException {
         if (batch == null) {
@@ -86,9 +90,12 @@ public final class OrcStream implements AutoCloseable {
         }
     }
     @Override public void close() throws IOException {
-        try { flush(); } catch (IOException | RuntimeException | Error failure) {
-            try { writer.close(); } catch (IOException | RuntimeException | Error closing) { failure.addSuppressed(closing); } throw failure;
+        try (stream) {
+            try { flush(); } catch (IOException | RuntimeException | Error failure) {
+                try { writer.close(); } catch (IOException | RuntimeException | Error closing) { failure.addSuppressed(closing); }
+                throw failure;
+            }
+            writer.close();
         }
-        writer.close();
     }
 }

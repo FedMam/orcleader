@@ -23,7 +23,7 @@ public final class PlanExplanation {
             }
         }
         text.append("selection rule: smallest conditional full-file forecast per column; ties retain the earlier candidate\n");
-        text.append("layout finalists (selected using ").append(plan.sampling().completeInput() ? "full-input actual bytes" : "full-file forecast").append("):\n");
+        text.append("layout finalists (normalized evidence; production forecasts rerank each finalist and its fixed baseline when available):\n");
         for (var layout : plan.layouts()) {
             text.append("  ").append(layout.id()).append(": ").append(layout.status());
             if (layout.predicted() != null) text.append("; forecast ").append(layout.predicted().totalBytes())

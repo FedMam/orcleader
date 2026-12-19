@@ -161,7 +161,7 @@ public final class ParquetTableReader {
                                 List<Column> batch = new ArrayList<>();
                                 for (ColumnBuffer buffer : buffers) batch.add(buffer.toColumn(sampled));
                                 sink.accept(Table.of(batch)); sampled = 0; payload = header;
-                                for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                                for (ColumnBuffer buffer : buffers) buffer.reset();
                             }
                             payload += rowBytes;
                         }
@@ -174,7 +174,7 @@ public final class ParquetTableReader {
                             for (ColumnBuffer buffer : buffers) batch.add(buffer.toColumn(sampled));
                             sink.accept(Table.of(batch));
                             sampled = 0; payload = header;
-                            for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                            for (ColumnBuffer buffer : buffers) buffer.reset();
                         }
                     }
                     if (sink == null && sampled > windowStart) {
@@ -305,6 +305,11 @@ public final class ParquetTableReader {
                 case DOUBLE -> new double[maxRows];
                 case STRING, BINARY, DECIMAL -> new byte[maxRows][];
             };
+        }
+
+        private void reset() {
+            nulls.clear();
+            if (values instanceof byte[][] arrays) java.util.Arrays.fill(arrays, null);
         }
 
         private void set(int row, Group group) {

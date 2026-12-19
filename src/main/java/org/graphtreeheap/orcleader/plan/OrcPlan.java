@@ -42,9 +42,4 @@ public record OrcPlan(int schemaVersion, String format, String modelVersion, Par
         public long totalBytes() { return Math.addExact(Math.addExact(dataBytes, indexBytes), Math.addExact(Math.addExact(stripeFooterBytes, tailBytes), framingBytes)); }
     }
     public Trial selected() { return trials.get(selectedTrial); }
-    /** Source/schema adapter for the established, strict conversion admission rules. */
-    public ParquetPlan sourceContract() {
-        return new ParquetPlan(ParquetPlan.VERSION, ParquetPlan.MODEL, source, schema, versions, null, sampling,
-                fullScan, null, List.of(), null, null);
-    }
 }

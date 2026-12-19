@@ -205,10 +205,10 @@ class ParquetConversionTest {
     @Test void missingOrcLengthStatisticsAreNotMistakenForAnEmptyStripe() throws Exception {
         var missing = org.apache.orc.OrcProto.ColumnStatistics.newBuilder().setNumberOfValues(1)
                 .setStringStatistics(org.apache.orc.OrcProto.StringStatistics.newBuilder()).build();
-        assertThrows(IOException.class, () -> ConversionSchema.variableBytes(missing, org.apache.orc.TypeDescription.Category.STRING));
-        assertEquals(0, ConversionSchema.variableBytes(missing.toBuilder().setNumberOfValues(0).build(), org.apache.orc.TypeDescription.Category.STRING));
+        assertThrows(IOException.class, () -> SourceDescription.variableBytes(missing, org.apache.orc.TypeDescription.Category.STRING));
+        assertEquals(0, SourceDescription.variableBytes(missing.toBuilder().setNumberOfValues(0).build(), org.apache.orc.TypeDescription.Category.STRING));
         var empty = missing.toBuilder().setStringStatistics(org.apache.orc.OrcProto.StringStatistics.newBuilder().setSum(0)).build();
-        assertEquals(0, ConversionSchema.variableBytes(empty, org.apache.orc.TypeDescription.Category.STRING));
+        assertEquals(0, SourceDescription.variableBytes(empty, org.apache.orc.TypeDescription.Category.STRING));
     }
     @Test void boundedNativeBatchesDoNotExpandRepeatedDictionaryValuesPastTheirByteBudget() throws Exception {
         byte[] value = new byte[2 << 20]; Arrays.fill(value, (byte) 'x');

@@ -153,7 +153,7 @@ public final class OrcTableReader {
                                     List<Column> chunk = new ArrayList<>();
                                     for (ColumnBuffer buffer : buffers) chunk.add(buffer.toColumn(sampled));
                                     sink.accept(Table.of(chunk)); sampled = 0; payload = header;
-                                    for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                                    for (ColumnBuffer buffer : buffers) buffer.reset();
                                 }
                                 payload += rowBytes;
                             }
@@ -168,7 +168,7 @@ public final class OrcTableReader {
                                 for (ColumnBuffer buffer : buffers) chunk.add(buffer.toColumn(sampled));
                                 sink.accept(Table.of(chunk));
                                 sampled = 0; payload = header;
-                                for (ColumnBuffer buffer : buffers) buffer.nulls.clear();
+                                for (ColumnBuffer buffer : buffers) buffer.reset();
                             }
                         }
                         taken += rowCount;
@@ -251,6 +251,11 @@ public final class OrcTableReader {
                 case DOUBLE -> new double[maxRows];
                 case STRING, BINARY, DECIMAL -> new byte[maxRows][];
             };
+        }
+
+        private void reset() {
+            nulls.clear();
+            if (values instanceof byte[][] arrays) java.util.Arrays.fill(arrays, null);
         }
 
         private void set(int row, int batchRow, VectorizedRowBatch batch) throws IOException {

@@ -54,14 +54,41 @@ public final class ParquetPlanner {
                     versions(), new ParquetPlan.Settings(config.maxSampleBytes(), config.maxGroupProbes(), config.maxMillis(),
                             config.fullScan(), config.codecs()), data.sampling(), data.fullScan(), search, List.copyOf(results), selected.id(),
                     new ParquetPlan.Comparison("not-supplied", null, null, null, null, false));
-            if (oracle != null) {
-                var comparison = OracleComparison.compare(plan, oracle);
-                plan = new ParquetPlan(plan.schemaVersion(), plan.modelVersion(), plan.source(), plan.schema(), plan.versions(), plan.settings(),
-                        plan.sampling(), plan.fullScan(), plan.search(), plan.layouts(), plan.selectedLayoutId(), comparison);
+            // The normalized search supplies one finalist per layout. Include its fixed baseline
+            // when ranking real output; receipt/schema overhead can reverse their order.
+            Finalist best = null;
+            OutputForecast fallback = null;
+            for (var layout : good) {
+                var candidates = new ArrayList<ParquetPlan.LayoutResult>();
+                candidates.add(layout);
+                if (layout.columns().stream().anyMatch(c -> !BASELINE.equals(c.selected()))) candidates.add(baselineResult(layout));
+                Finalist local = null;
+                for (var candidate : candidates) {
+                    var proposed = select(plan, candidate, null);
+                    var forecast = outputForecast(input, proposed, data, directory, csvSchema, session);
+                    if (candidate == selected) fallback = forecast;
+                    if (forecast.available() && (local == null || forecast.totalBytes() < local.forecast().totalBytes())) {
+                        local = new Finalist(candidate, forecast);
+                    }
+                }
+                if (local != null) {
+                    var warnings = new ArrayList<>(local.result().warnings());
+                    warnings.add("production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee");
+                    var r = local.result();
+                    var result = new ParquetPlan.LayoutResult(r.id(), r.layout(), r.status(), r.reason(), r.columns(), r.predicted(),
+                            r.baseline(), r.validation(), r.baselineValidation(), warnings);
+                    plan = select(plan, result, null);
+                    if (best == null || local.forecast().totalBytes() < best.forecast().totalBytes()) best = new Finalist(result, local.forecast());
+                }
             }
-            var forecast = outputForecast(input, plan, data, directory, csvSchema);
+            plan = select(plan, best == null ? selected : best.result(), best == null ? fallback : best.forecast());
+            // Include production probes in search cost, while keeping normalized candidate counts.
+            search = new ParquetPlan.Search(search.maxAlternativeEvaluations(), search.attemptedAlternatives(), search.declaredColumnCandidates(),
+                    search.evaluatedColumnCandidates(), search.columnSearchComplete(), search.fullConfigurationSearchComplete(),
+                    session.elapsedMillis(), session.writes, search.stopReasons());
+            var comparison = oracle == null ? plan.oracleComparison() : OracleComparison.compare(plan, oracle);
             plan = new ParquetPlan(plan.schemaVersion(), plan.modelVersion(), plan.source(), plan.schema(), plan.versions(), plan.settings(),
-                    plan.sampling(), plan.fullScan(), plan.search(), plan.layouts(), plan.selectedLayoutId(), plan.oracleComparison(), forecast);
+                    plan.sampling(), plan.fullScan(), search, plan.layouts(), plan.selectedLayoutId(), comparison, plan.outputForecast());
             if (!data.source().sha256().equals(RunMetadata.source(input).get("sha256"))) throw new IOException("source changed while planning");
             return plan;
         } finally {
@@ -71,7 +98,21 @@ public final class ParquetPlanner {
         }
     }
 
-    private OutputForecast outputForecast(Path path, ParquetPlan plan, PlanningInput input, Path directory, Path csvSchema) throws IOException {
+    private record Finalist(ParquetPlan.LayoutResult result, OutputForecast forecast) { }
+
+    private static ParquetPlan.LayoutResult baselineResult(ParquetPlan.LayoutResult layout) {
+        return new ParquetPlan.LayoutResult(layout.id(), layout.layout(), layout.status(), layout.reason(),
+                layout.columns().stream().map(c -> new ParquetPlan.ColumnPlan(c.name(), BASELINE, c.alternatives())).toList(),
+                layout.baseline(), layout.baseline(), layout.baselineValidation(), layout.baselineValidation(), layout.warnings());
+    }
+
+    private static ParquetPlan select(ParquetPlan plan, ParquetPlan.LayoutResult selected, OutputForecast forecast) {
+        var layouts = plan.layouts().stream().map(r -> r.id().equals(selected.id()) ? selected : r).toList();
+        return new ParquetPlan(plan.schemaVersion(), plan.modelVersion(), plan.source(), plan.schema(), plan.versions(), plan.settings(),
+                plan.sampling(), plan.fullScan(), plan.search(), layouts, selected.id(), plan.oracleComparison(), forecast);
+    }
+
+    private OutputForecast outputForecast(Path path, ParquetPlan plan, PlanningInput input, Path directory, Path csvSchema, Session session) throws IOException {
         try {
             var target = org.graphtreeheap.orcleader.convert.OutputProbes.parquet(path, plan, csvSchema);
             var extraWarnings = new ArrayList<String>();
@@ -79,7 +120,7 @@ public final class ParquetPlanner {
                 long free = config.maxSampleBytes() - input.sample().columns().stream().mapToLong(org.graphtreeheap.orcleader.table.Column::retainedBytes).sum();
                 long minimum = (64L + 16L * plan.selected().layout().rowGroupRows()) * plan.schema().size();
                 if (free >= minimum) {
-                    try { return stratifiedOutputForecast(path, plan, target, free); }
+                    try { return stratifiedOutputForecast(path, plan, target, free, session); }
                     catch (IOException e) { extraWarnings.add("weighted-production-probes-unavailable:" + e); }
                 } else extraWarnings.add("weighted-production-probes-payload-budget; original windows retained");
             }
@@ -89,11 +130,11 @@ public final class ParquetPlanner {
             for (int c = 0; c < choices.size(); c++) columns.add(new ArrayList<>());
             FileMetaData footer = null;
             for (var group : probes.groups()) {
-                var measured = target.write(directory.resolve("production.parquet"), group, choices, layout, config.maxSampleBytes());
+                var measured = session.productionWrite(target, directory.resolve("production.parquet"), group, choices, layout, config.maxSampleBytes());
                 footer = measured.footer();
                 for (int c = 0; c < choices.size(); c++) columns.get(c).add(measured.chunks().get(c));
             }
-            var tail = probes.tail() == null ? null : target.write(directory.resolve("production.parquet"), probes.tail(), choices, layout, config.maxSampleBytes());
+            var tail = probes.tail() == null ? null : session.productionWrite(target, directory.resolve("production.parquet"), probes.tail(), choices, layout, config.maxSampleBytes());
             if (tail != null) footer = tail.footer();
             var models = new ArrayList<RowGroupModel.Column>();
             for (int c = 0; c < choices.size(); c++) models.add(new RowGroupModel.Column(columns.get(c), tail == null ? null : tail.chunks().get(c)));
@@ -107,7 +148,7 @@ public final class ParquetPlanner {
     }
 
     private OutputForecast stratifiedOutputForecast(Path path, ParquetPlan plan,
-            org.graphtreeheap.orcleader.convert.OutputProbes.ParquetTarget target, long budget) throws IOException {
+            org.graphtreeheap.orcleader.convert.OutputProbes.ParquetTarget target, long budget, Session session) throws IOException {
         var layout = plan.selected().layout();
         int cap = (int) Math.min(config.sample().maxRows(), Math.max(1, (budget - 64L * plan.schema().size()) / (16L * plan.schema().size())));
         var sample = OrcSampling.read(path, plan.source().rows(), new org.graphtreeheap.orcleader.corpus.SampleSpec(cap,
@@ -124,13 +165,13 @@ public final class ParquetPlanner {
                 long full = sample.regions().get(r).rows() / layout.rowGroupRows();
                 if (full > 0) {
                     if (window.rowCount() < layout.rowGroupRows()) throw new IOException("no full output group in stratum");
-                    var measured = target.write(file, PlanningInput.slice(window, 0, layout.rowGroupRows()), choices, layout, budget); footer = measured.footer();
+                    var measured = session.productionWrite(target, file, PlanningInput.slice(window, 0, layout.rowGroupRows()), choices, layout, budget); footer = measured.footer();
                     for (int c = 0; c < choices.size(); c++) columns.get(c).add(measured.chunks().get(c)); weights.add((double) full);
                     windows.add(new org.graphtreeheap.orcleader.table.SampleWindow(windows.size() * layout.rowGroupRows(), layout.rowGroupRows(), position.sourceRowStart(), -1, r, "weighted-production-row-group"));
                 }
                 int tailRows = (int) (plan.source().rows() % layout.rowGroupRows());
                 if (tailRows > 0 && position.sourceRowStart() + position.rows() == plan.source().rows()) {
-                    tail = target.write(file, PlanningInput.slice(window, window.rowCount() - tailRows, tailRows), choices, layout, budget); footer = tail.footer();
+                    tail = session.productionWrite(target, file, PlanningInput.slice(window, window.rowCount() - tailRows, tailRows), choices, layout, budget); footer = tail.footer();
                     windows.add(new org.graphtreeheap.orcleader.table.SampleWindow(windows.stream().mapToInt(org.graphtreeheap.orcleader.table.SampleWindow::rows).sum(), tailRows, plan.source().rows() - tailRows, -1, r, "production-source-tail"));
                 }
             }
@@ -159,6 +200,12 @@ public final class ParquetPlanner {
         ParquetProbe write(Table table, List<ParquetCandidate> choices, ParquetLayout layout) throws IOException {
             writes++;
             return ParquetProbe.write(file, table, choices, layout.writerLayout(), config.maxSampleBytes());
+        }
+
+        ParquetProbe productionWrite(org.graphtreeheap.orcleader.convert.OutputProbes.ParquetTarget target, Path path,
+                                     Table table, List<ParquetCandidate> choices, ParquetLayout layout, long budget) throws IOException {
+            writes++;
+            return target.write(path, table, choices, layout, budget);
         }
 
         Baseline baseline(ParquetLayout layout) throws IOException {

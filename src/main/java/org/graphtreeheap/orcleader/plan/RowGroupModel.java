@@ -16,26 +16,35 @@ import java.util.List;
 
 /** Data scales by complete encoded row groups. Schema, indexes and footer are modelled separately. */
 final class RowGroupModel {
-    record Column(List<Chunk> groups, Chunk tail) {
-        Column { groups = List.copyOf(groups); }
+    record Column(List<Chunk> groups, Chunk tail, List<Double> weights) {
+        Column(List<Chunk> groups, Chunk tail) { this(groups, tail, java.util.Collections.nCopies(groups.size(), 1.0)); }
+        Column { groups = List.copyOf(groups); weights = List.copyOf(weights);
+            if (weights.size() != groups.size() || weights.stream().anyMatch(w -> !Double.isFinite(w) || w <= 0)) throw new IllegalArgumentException("invalid row-group weights");
+        }
+        double mean(java.util.function.ToLongFunction<Chunk> bytes) {
+            double sum = 0, mass = 0;
+            for (int i = 0; i < groups.size(); i++) { sum += bytes.applyAsLong(groups.get(i)) * weights.get(i); mass += weights.get(i); }
+            return mass == 0 ? 0 : sum / mass;
+        }
         Chunk at(int sample, boolean lastPartial) { return lastPartial ? tail : groups.get(sample); }
-        double meanData() { return groups.stream().mapToLong(Chunk::dataBytes).average().orElse(0); }
-        double meanUncompressed() { return groups.stream().mapToLong(Chunk::uncompressedBytes).average().orElse(0); }
+        double meanData() { return mean(Chunk::dataBytes); }
+        double meanUncompressed() { return mean(Chunk::uncompressedBytes); }
         ParquetPlan.ColumnEstimate estimate(long rows, ParquetLayout layout, boolean dictionary) throws IOException {
             long full = rows / layout.rowGroupRows();
             long data = rounded(full * meanData() + (tail == null ? 0 : tail.dataBytes()));
-            double meanIndex = groups.stream().mapToLong(Chunk::indexBytes).average().orElse(0);
+            double meanIndex = mean(Chunk::indexBytes);
             long indexes = rounded(full * meanIndex + (tail == null ? 0 : tail.indexBytes()));
             double meanMeta = 0;
-            for (Chunk chunk : groups) meanMeta += serialized(chunk.metadata());
-            if (!groups.isEmpty()) meanMeta /= groups.size();
+            double mass = weights.stream().mapToDouble(Double::doubleValue).sum();
+            for (int i = 0; i < groups.size(); i++) meanMeta += weights.get(i) * serialized(groups.get(i).metadata());
+            if (mass > 0) meanMeta /= mass;
             long metadata = rounded(full * meanMeta + (tail == null ? 0 : serialized(tail.metadata())));
             List<Chunk> all = new ArrayList<>(groups); if (tail != null) all.add(tail);
             List<String> encodings = all.stream().flatMap(c -> c.encodings().stream()).distinct().sorted().toList();
             boolean fallback = dictionary && all.stream().anyMatch(Chunk::plainDataPages);
             double mean = meanData(), variance = 0;
-            for (Chunk c : groups) variance += Math.pow(c.dataBytes() - mean, 2);
-            double dispersion = mean == 0 || groups.isEmpty() ? 0 : Math.sqrt(variance / groups.size()) / mean;
+            for (int i = 0; i < groups.size(); i++) variance += weights.get(i) * Math.pow(groups.get(i).dataBytes() - mean, 2);
+            double dispersion = mean == 0 || groups.isEmpty() ? 0 : Math.sqrt(variance / mass) / mean;
             return new ParquetPlan.ColumnEstimate(data, indexes, metadata, Math.addExact(Math.addExact(data, indexes), metadata),
                     dispersion, encodings, fallback, all.size());
         }
@@ -89,13 +98,14 @@ final class RowGroupModel {
         // Complete coverage retains the observed group at its actual position. Otherwise every
         // observed group represents every sampled future position, independently of position modulo.
         int count = samples == full ? 1 : samples;
-        double ci = 0, oi = 0, metadata = 0;
+        double ci = 0, oi = 0, metadata = 0, mass = 0;
         for (int sample = 0; sample < count; sample++) {
             var g = group(columns, position, samples == full ? (int) position : sample, false, rows,
                     fullData, dataTotal, ciTotal, meanCi, meanOi, footer);
-            ci += g.columnIndexes(); oi += g.offsetIndexes(); metadata += g.metadata();
+            double weight = samples == full ? 1 : columns.get(0).weights().get(sample); mass += weight;
+            ci += weight * g.columnIndexes(); oi += weight * g.offsetIndexes(); metadata += weight * g.metadata();
         }
-        return new Average(ci / count, oi / count, metadata / count);
+        return new Average(ci / mass, oi / mass, metadata / mass);
     }
 
     private static long position(int i, int count, long total) { return count <= 1 ? 0 : (total - 1) * i / (count - 1); }

@@ -52,6 +52,7 @@ public final class PlanExplanation {
             if (oracle.selectedActualBytes() != null) text.append("  selected actual bytes: ").append(oracle.selectedActualBytes())
                     .append("; oracle minimum: ").append(oracle.oracleBytes()).append("; regret: ").append(oracle.regret()).append('\n');
         }
+        if (plan.outputForecast() != null) text.append("output forecast: ").append(plan.outputForecast().status()).append("; ").append(plan.outputForecast().totalBytes()).append(" bytes; ").append(plan.outputForecast().scope()).append("\n");
         return text.toString();
     }
 }

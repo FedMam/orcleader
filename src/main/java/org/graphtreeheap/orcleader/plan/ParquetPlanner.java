@@ -17,7 +17,9 @@ public final class ParquetPlanner {
     private final PlannerConfig config;
     public ParquetPlanner(PlannerConfig config) { this.config = config; }
 
-    public ParquetPlan run(Path input, Path oracle) throws IOException {
+    public ParquetPlan run(Path input, Path oracle) throws IOException { return run(input, oracle, null); }
+
+    public ParquetPlan run(Path input, Path oracle, Path csvSchema) throws IOException {
         PlanningInput data = PlanningInput.read(input, config);
         Files.createDirectories(config.tempDir());
         Path directory = Files.createTempDirectory(config.tempDir(), "plan-");
@@ -57,6 +59,9 @@ public final class ParquetPlanner {
                 plan = new ParquetPlan(plan.schemaVersion(), plan.modelVersion(), plan.source(), plan.schema(), plan.versions(), plan.settings(),
                         plan.sampling(), plan.fullScan(), plan.search(), plan.layouts(), plan.selectedLayoutId(), comparison);
             }
+            var forecast = outputForecast(input, plan, data, directory, csvSchema);
+            plan = new ParquetPlan(plan.schemaVersion(), plan.modelVersion(), plan.source(), plan.schema(), plan.versions(), plan.settings(),
+                    plan.sampling(), plan.fullScan(), plan.search(), plan.layouts(), plan.selectedLayoutId(), plan.oracleComparison(), forecast);
             if (!data.source().sha256().equals(RunMetadata.source(input).get("sha256"))) throw new IOException("source changed while planning");
             return plan;
         } finally {
@@ -64,6 +69,78 @@ public final class ParquetPlanner {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+
+    private OutputForecast outputForecast(Path path, ParquetPlan plan, PlanningInput input, Path directory, Path csvSchema) throws IOException {
+        try {
+            var target = org.graphtreeheap.orcleader.convert.OutputProbes.parquet(path, plan, csvSchema);
+            var extraWarnings = new ArrayList<String>();
+            if (!input.sampling().completeInput()) {
+                long free = config.maxSampleBytes() - input.sample().columns().stream().mapToLong(org.graphtreeheap.orcleader.table.Column::retainedBytes).sum();
+                long minimum = (64L + 16L * plan.selected().layout().rowGroupRows()) * plan.schema().size();
+                if (free >= minimum) {
+                    try { return stratifiedOutputForecast(path, plan, target, free); }
+                    catch (IOException e) { extraWarnings.add("weighted-production-probes-unavailable:" + e); }
+                } else extraWarnings.add("weighted-production-probes-payload-budget; original windows retained");
+            }
+            var layout = plan.selected().layout(); var probes = input.probes(layout, config.maxGroupProbes());
+            var choices = plan.selected().columns().stream().map(ParquetPlan.ColumnPlan::selected).toList();
+            var columns = new ArrayList<List<ParquetProbe.Chunk>>();
+            for (int c = 0; c < choices.size(); c++) columns.add(new ArrayList<>());
+            FileMetaData footer = null;
+            for (var group : probes.groups()) {
+                var measured = target.write(directory.resolve("production.parquet"), group, choices, layout, config.maxSampleBytes());
+                footer = measured.footer();
+                for (int c = 0; c < choices.size(); c++) columns.get(c).add(measured.chunks().get(c));
+            }
+            var tail = probes.tail() == null ? null : target.write(directory.resolve("production.parquet"), probes.tail(), choices, layout, config.maxSampleBytes());
+            if (tail != null) footer = tail.footer();
+            var models = new ArrayList<RowGroupModel.Column>();
+            for (int c = 0; c < choices.size(); c++) models.add(new RowGroupModel.Column(columns.get(c), tail == null ? null : tail.chunks().get(c)));
+            var e = RowGroupModel.estimate(footer, models, plan.source().rows(), layout);
+            return new OutputForecast("ok", "output-schema-and-metadata-v1", e.rows(), e.dataBytes(), e.indexBytes(), e.footerBytes(), 12,
+                    e.totalBytes(), plan.selected().predicted().totalBytes(), target.schema().toString(), java.util.stream.Stream.concat(probes.warnings().stream(), extraWarnings.stream()).toList());
+        } catch (IOException | RuntimeException e) {
+            return new OutputForecast("unavailable", "normalized-only", plan.source().rows(), 0, 0, 0, 0, 0,
+                    plan.selected().predicted().totalBytes(), "", List.of(e.toString()));
+        }
+    }
+
+    private OutputForecast stratifiedOutputForecast(Path path, ParquetPlan plan,
+            org.graphtreeheap.orcleader.convert.OutputProbes.ParquetTarget target, long budget) throws IOException {
+        var layout = plan.selected().layout();
+        int cap = (int) Math.min(config.sample().maxRows(), Math.max(1, (budget - 64L * plan.schema().size()) / (16L * plan.schema().size())));
+        var sample = OrcSampling.read(path, plan.source().rows(), new org.graphtreeheap.orcleader.corpus.SampleSpec(cap,
+                Math.min(config.sample().windows(), config.maxGroupProbes())), budget, plan.source().csvOptions(), layout.rowGroupRows());
+        var choices = plan.selected().columns().stream().map(ParquetPlan.ColumnPlan::selected).toList();
+        var columns = new ArrayList<List<ParquetProbe.Chunk>>(); var weights = new ArrayList<Double>();
+        var windows = new ArrayList<org.graphtreeheap.orcleader.table.SampleWindow>();
+        for (int c = 0; c < choices.size(); c++) columns.add(new ArrayList<>());
+        ParquetProbe tail = null; FileMetaData footer = null;
+        Path file = Files.createTempFile(config.tempDir(), "production-", ".parquet"); Files.delete(file);
+        try {
+            for (int r = 0; r < sample.regions().size(); r++) {
+                var window = sample.table().window(r); var position = sample.table().sampleWindows().get(r);
+                long full = sample.regions().get(r).rows() / layout.rowGroupRows();
+                if (full > 0) {
+                    if (window.rowCount() < layout.rowGroupRows()) throw new IOException("no full output group in stratum");
+                    var measured = target.write(file, PlanningInput.slice(window, 0, layout.rowGroupRows()), choices, layout, budget); footer = measured.footer();
+                    for (int c = 0; c < choices.size(); c++) columns.get(c).add(measured.chunks().get(c)); weights.add((double) full);
+                    windows.add(new org.graphtreeheap.orcleader.table.SampleWindow(windows.size() * layout.rowGroupRows(), layout.rowGroupRows(), position.sourceRowStart(), -1, r, "weighted-production-row-group"));
+                }
+                int tailRows = (int) (plan.source().rows() % layout.rowGroupRows());
+                if (tailRows > 0 && position.sourceRowStart() + position.rows() == plan.source().rows()) {
+                    tail = target.write(file, PlanningInput.slice(window, window.rowCount() - tailRows, tailRows), choices, layout, budget); footer = tail.footer();
+                    windows.add(new org.graphtreeheap.orcleader.table.SampleWindow(windows.stream().mapToInt(org.graphtreeheap.orcleader.table.SampleWindow::rows).sum(), tailRows, plan.source().rows() - tailRows, -1, r, "production-source-tail"));
+                }
+            }
+            if (plan.source().rows() % layout.rowGroupRows() > 0 && tail == null) throw new IOException("unobserved production tail");
+            var models = new ArrayList<RowGroupModel.Column>();
+            for (int c = 0; c < choices.size(); c++) models.add(new RowGroupModel.Column(columns.get(c), tail == null ? null : tail.chunks().get(c), weights));
+            var e = RowGroupModel.estimate(footer, models, plan.source().rows(), layout);
+            return new OutputForecast("ok", "output-schema-and-metadata-v1", e.rows(), e.dataBytes(), e.indexBytes(), e.footerBytes(), 12, e.totalBytes(),
+                    plan.selected().predicted().totalBytes(), target.schema().toString(), List.of("payload-stratified-production-groups; no calibrated uncertainty interval"), windows, weights);
+        } finally { Files.deleteIfExists(file); }
     }
 
     private record Baseline(ParquetLayout layout, PlanningInput.Probes probes, FileMetaData footer,

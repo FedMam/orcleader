@@ -12,8 +12,12 @@ import java.util.List;
 import java.util.Map;
 
 record PlanningInput(Table sample, ParquetPlan.Source source, ParquetPlan.Sampling sampling,
-                     List<ParquetPlan.Cardinality> fullScan) {
-    static PlanningInput read(Path path, PlannerConfig config) throws IOException {
+                     List<ParquetPlan.Cardinality> fullScan, List<OrcSampling.Region> strata) {
+    PlanningInput(Table sample, ParquetPlan.Source source, ParquetPlan.Sampling sampling, List<ParquetPlan.Cardinality> fullScan) {
+        this(sample, source, sampling, fullScan, List.of());
+    }
+    static PlanningInput read(Path path, PlannerConfig config) throws IOException { return read(path, config, false); }
+    static PlanningInput read(Path path, PlannerConfig config, boolean orc) throws IOException {
         var identity = RunMetadata.source(path);
         var schema = FlatSourceSchema.inspect(path);
         boolean csv = schema.rows() < 0;
@@ -35,7 +39,8 @@ record PlanningInput(Table sample, ParquetPlan.Source source, ParquetPlan.Sampli
         }
         if (64L * schema.fields().size() > config.maxSampleBytes()) throw new IOException("planner sample exceeds payload budget");
         int alignment = config.layouts().stream().mapToInt(ParquetLayout::rowGroupRows).max().orElseThrow();
-        Table sample = PlanningSample.read(path, rows, config.sample(), config.maxSampleBytes(), alignment, options);
+        OrcSampling.Sample stratified = orc ? OrcSampling.read(path, rows, config.sample(), config.maxSampleBytes(), options) : null;
+        Table sample = orc ? stratified.table() : PlanningSample.read(path, rows, config.sample(), config.maxSampleBytes(), alignment, options);
         if (!schema.fields().isEmpty() && !schema.fields().equals(sample.columns().stream().map(c -> c.name()).toList())) {
             throw new IOException("planner refuses omitted or reordered source fields");
         }
@@ -52,7 +57,7 @@ record PlanningInput(Table sample, ParquetPlan.Source source, ParquetPlan.Sampli
         return new PlanningInput(sample, new ParquetPlan.Source(path.toRealPath().toString(), identity.get("sha256").toString(),
                 ((Number) identity.get("bytes")).longValue(), rows, schema.rawSchema(), options),
                 new ParquetPlan.Sampling(config.sample().maxRows(), config.sample().windows(), sample.rowCount(), complete,
-                        sample.sampleWindows()), List.copyOf(cardinality));
+                        sample.sampleWindows()), List.copyOf(cardinality), stratified == null ? List.of() : stratified.regions());
     }
 
     private static long number(Map<?, ?> map, String key) { return ((Number) map.get(key)).longValue(); }

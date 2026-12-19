@@ -12,7 +12,13 @@ import java.util.Map;
 public record ParquetPlan(int schemaVersion, String modelVersion, Source source, List<Field> schema,
                           Map<String, String> versions, Settings settings, Sampling sampling, List<Cardinality> fullScan,
                           Search search, List<LayoutResult> layouts, String selectedLayoutId,
-                          Comparison oracleComparison) {
+                          Comparison oracleComparison, OutputForecast outputForecast) {
+    public ParquetPlan(int schemaVersion, String modelVersion, Source source, List<Field> schema,
+                       Map<String, String> versions, Settings settings, Sampling sampling, List<Cardinality> fullScan,
+                       Search search, List<LayoutResult> layouts, String selectedLayoutId, Comparison oracleComparison) {
+        this(schemaVersion, modelVersion, source, schema, versions, settings, sampling, fullScan, search, layouts,
+                selectedLayoutId, oracleComparison, null);
+    }
     public static final int VERSION = 1;
     public static final String MODEL = "row-group-probes-v2";
     public ParquetPlan {

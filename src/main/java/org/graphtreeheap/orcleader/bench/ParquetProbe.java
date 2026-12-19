@@ -40,26 +40,30 @@ public record ParquetProbe(long bytes, FileMetaData footer, List<Chunk> chunks) 
             TableFileWriter.parquet(file, table, choices, layout);
             Table decoded = OracleInput.read(file, null, table.rowCount(), payloadBudget);
             if (!table.columns().equals(decoded.columns())) throw new IOException("Parquet probe round-trip mismatch");
-            try (RandomAccessFile input = new RandomAccessFile(file.toFile(), "r")) {
-                long size = input.length();
-                input.seek(size - 8);
-                int footerBytes = Integer.reverseBytes(input.readInt());
-                if (footerBytes < 0 || footerBytes > size - 12) throw new IOException("invalid Parquet footer size");
-                input.seek(size - 8 - footerBytes);
-                byte[] bytes = new byte[footerBytes]; input.readFully(bytes);
-                FileMetaData footer = Util.readFileMetaData(new ByteArrayInputStream(bytes));
-                List<Chunk> chunks = new ArrayList<>();
-                for (var group : footer.getRow_groups()) for (ColumnChunk chunk : group.getColumns()) {
-                    OffsetIndex offsets = null;
-                    if (chunk.isSetOffset_index_offset()) {
-                        input.seek(chunk.getOffset_index_offset());
-                        byte[] encoded = new byte[chunk.getOffset_index_length()]; input.readFully(encoded);
-                        offsets = Util.readOffsetIndex(new ByteArrayInputStream(encoded));
-                    }
-                    chunks.add(new Chunk(group.getNum_rows(), chunk, offsets));
-                }
-                return new ParquetProbe(size, footer, List.copyOf(chunks));
-            }
+            return inspect(file);
         } finally { Files.deleteIfExists(file); }
     }
+    public static ParquetProbe inspect(Path file) throws IOException {
+        try (RandomAccessFile input = new RandomAccessFile(file.toFile(), "r")) {
+            long size = input.length();
+            input.seek(size - 8);
+            int footerBytes = Integer.reverseBytes(input.readInt());
+            if (footerBytes < 0 || footerBytes > size - 12) throw new IOException("invalid Parquet footer size");
+            input.seek(size - 8 - footerBytes);
+            byte[] bytes = new byte[footerBytes]; input.readFully(bytes);
+            FileMetaData footer = Util.readFileMetaData(new ByteArrayInputStream(bytes));
+            List<Chunk> chunks = new ArrayList<>();
+            for (var group : footer.getRow_groups()) for (ColumnChunk chunk : group.getColumns()) {
+                OffsetIndex offsets = null;
+                if (chunk.isSetOffset_index_offset()) {
+                    input.seek(chunk.getOffset_index_offset());
+                    byte[] encoded = new byte[chunk.getOffset_index_length()]; input.readFully(encoded);
+                    offsets = Util.readOffsetIndex(new ByteArrayInputStream(encoded));
+                }
+                chunks.add(new Chunk(group.getNum_rows(), chunk, offsets));
+            }
+            return new ParquetProbe(size, footer, List.copyOf(chunks));
+        }
+    }
+
 }

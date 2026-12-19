@@ -211,7 +211,7 @@ public final class Main {
     }
 
     private static int runPlan(String[] args) throws IOException {
-        Path input = null, output = Path.of("target", "plan.json"), oracle = null, temp = Path.of("target", "plan-tmp");
+        Path input = null, output = Path.of("target", "plan.json"), oracle = null, csvSchema = null, temp = Path.of("target", "plan-tmp");
         String format = "parquet";
         var defaults = PlannerConfig.defaults(temp);
         int rows = defaults.sample().maxRows(), windows = defaults.sample().windows();
@@ -227,6 +227,7 @@ public final class Main {
                     input = Path.of(requireValue(args, ++i, arg));
                 }
                 case "--out", "-o" -> output = Path.of(requireValue(args, ++i, arg));
+                case "--csv-schema" -> csvSchema = Path.of(requireValue(args, ++i, arg));
                 case "--format" -> format = requireValue(args, ++i, arg).toLowerCase(java.util.Locale.ROOT);
                 case "--oracle" -> oracle = Path.of(requireValue(args, ++i, arg));
                 case "--temp-dir" -> temp = Path.of(requireValue(args, ++i, arg));
@@ -247,19 +248,20 @@ public final class Main {
         if (input == null) throw new IllegalArgumentException("--input is required");
         ReportFiles.requireDistinct(input, output);
         if (oracle != null) ReportFiles.requireDistinct(oracle, output);
+        if (csvSchema != null) ReportFiles.requireDistinct(csvSchema, output);
         if (format.equals("orc") && !sampleRowsSet) rows = 65536;
         var config = new PlannerConfig(new SampleSpec(rows, windows), bytes,
                 defaults.layouts(), defaults.codecs(), groupProbes, candidates, millis, fullScan,
                 csvOptions(input, csvDelimiter, header, keepEmpty), temp);
         if (format.equals("orc")) {
             if (oracle != null) throw new IllegalArgumentException("--oracle comparison currently requires Parquet; ORC search evidence is in trials");
-            var orcPlan = new OrcPlanner(config).run(input);
+            var orcPlan = new OrcPlanner(config).run(input, csvSchema);
             OrcPlanIO.write(orcPlan, output);
             System.out.print(OrcPlanIO.explain(orcPlan));
             System.out.println("wrote " + output); return 0;
         }
         if (!format.equals("parquet")) throw new IllegalArgumentException("unsupported output format: " + format);
-        var plan = new ParquetPlanner(config).run(input, oracle);
+        var plan = new ParquetPlanner(config).run(input, oracle, csvSchema);
         PlanIO.write(plan, output);
         System.out.print(PlanExplanation.render(plan));
         System.out.println("wrote " + output);
@@ -430,6 +432,7 @@ public final class Main {
 
                 plan — Parquet column search / ORC file-wide configuration search:
                       --format <format>       parquet (default), orc
+                      --csv-schema <json>     production schema for CSV output forecasts
                       --sample-rows <n>       default 16384 (Parquet), 65536 (ORC)
                       --windows <n>           default 4
                       --max-sample-bytes <n>  sample payload cap (default 67108864)

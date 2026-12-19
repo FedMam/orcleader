@@ -13,6 +13,9 @@ import java.util.Map;
 /** Production and planning share the native streaming writer, without retaining encoded files. */
 public final class OrcStream implements AutoCloseable {
     private final Writer writer;
+    private boolean closing;
+    private final java.util.List<Boolean> naturalStripes = new java.util.ArrayList<>();
+    public java.util.List<Boolean> naturalStripes() { return java.util.List.copyOf(naturalStripes); }
     private final TypeDescription schema;
     private org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch batch;
     private long pendingBytes;
@@ -40,9 +43,10 @@ public final class OrcStream implements AutoCloseable {
                 .blockPadding(false).overwrite(false).callback(new OrcFile.WriterCallback() {
                     private int stripes;
                     @Override public void preStripeWrite(OrcFile.WriterContext context) throws IOException {
+                        naturalStripes.add(!closing);
                         if (++stripes > maxColumnChunks / schema.getChildren().size()) throw new IOException("ORC stripe/column cardinality limit exceeded");
                     }
-                    @Override public void preFooterWrite(OrcFile.WriterContext context) { }
+                    @Override public void preFooterWrite(OrcFile.WriterContext context) { closing = true; }
                 });
         var stream = new FSDataOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW),
                 new org.apache.hadoop.fs.FileSystem.Statistics("orcleader"));

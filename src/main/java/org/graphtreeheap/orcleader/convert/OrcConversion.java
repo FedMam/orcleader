@@ -48,7 +48,9 @@ public final class OrcConversion {
         if (!identity.sha().equals(plan.source().sha256()) || identity.bytes() != plan.source().bytes()) throw new IOException("source SHA-256/size differs from the plan");
         if (input.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".parquet")) FileInspection.footerSize(input);
         if (input.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".orc")) OrcInspection.checkTail(input);
-        var schema = OrcConversionSchema.admit(input, plan, options); var choice = plan.selected().configuration();
+        var schema = OrcConversionSchema.admit(input, plan, options);
+        if (plan.evidence() != null && "output-schema-and-metadata-v1".equals(plan.evidence().scope()) && !schema.schema().toString().equals(plan.evidence().outputSchema())) throw new IOException("conversion schema differs from forecast");
+        var choice = plan.selected().configuration();
         long minimum = 64L * plan.schema().size() + 16L * plan.schema().size();
         if (minimum > options.maxGroupBytes() || choice.stripeBytes() > options.maxGroupBytes()
                 || choice.compressionBlockBytes() > options.maxGroupBytes()) throw new IOException("ORC writer settings exceed --max-group-bytes");
@@ -60,7 +62,7 @@ public final class OrcConversion {
         return new Binding(plan, input, planIdentity.sha(), identity, schema, metadata(schema, plan, planIdentity.sha(), choice),
                 metadata(schema, plan, planIdentity.sha(), choice.baseline()));
     }
-    private static Map<String, byte[]> metadata(OrcConversionSchema schema, OrcPlan plan, String planSha, OrcConfiguration choice) {
+    static Map<String, byte[]> metadata(OrcConversionSchema schema, OrcPlan plan, String planSha, OrcConfiguration choice) {
         var result = new TreeMap<>(schema.metadata()); String key = "orcleader.conversion.orc.v1"; int n = 0;
         while (result.containsKey(key)) key = "orcleader.conversion.orc.v1." + ++n;
         var receipt = new TreeMap<String, Object>(); receipt.put("writer", "streaming-orc-v1"); receipt.put("planSha256", planSha);
@@ -118,7 +120,7 @@ public final class OrcConversion {
         report.put("savedVsBaselineBytes", base - inspected.bytes()); report.put("reducedVsBaseline", inspected.bytes() < base);
         report.put("savedVsSourceBytes", binding.identity().bytes() - inspected.bytes()); report.put("predictedBytes", binding.plan().selected().predictedBytes());
         report.put("predictionRelativeError", Math.abs((double) binding.plan().selected().predictedBytes() - inspected.bytes()) / inspected.bytes());
-        report.put("predictionScope", "normalized schema/timestamp metadata; source schema and preserved metadata may add overhead");
+        report.put("predictionScope", binding.plan().evidence() == null ? "legacy normalized schema" : binding.plan().evidence().scope());
         report.put("configuration", choice.label()); report.put("stripes", inspected.stripes()); report.put("dataBytes", inspected.dataBytes()); report.put("indexBytes", inspected.indexBytes());
         report.put("stripeFooterBytes", inspected.stripeFooterBytes()); report.put("tailBytes", inspected.tailBytes()); report.put("framingBytes", 3);
         report.put("actualDataEncodings", inspected.encodings()); report.put("columnSha256", source.columnSha256()); report.put("outputSchema", binding.schema().schema().toString());

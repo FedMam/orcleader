@@ -34,10 +34,14 @@ final class PlanningSample {
             previousEnd = start + take;
             destination += take;
         }
+        return readIntervals(path, rows, intervals, maxBytes, csv, false);
+    }
+
+    static Table readIntervals(Path path, long rows, List<SampleWindow> intervals, long maxBytes, CsvOptions csv, boolean bounded) throws IOException {
         List<Table> pieces = new ArrayList<>();
         long[] sourcePosition = {0}, payload = {0};
         int[] interval = {0};
-        CorpusIO.scan(path, List.of(), csv, batch -> {
+        org.graphtreeheap.orcleader.corpus.TableConsumer sink = batch -> {
             long batchStart = sourcePosition[0], batchEnd = batchStart + batch.rowCount();
             sourcePosition[0] = batchEnd;
             while (interval[0] < intervals.size()) {
@@ -57,7 +61,8 @@ final class PlanningSample {
                 if (end > batchEnd) break;
                 interval[0]++;
             }
-        });
+        };
+        if (bounded) scan(path, csv, maxBytes, sink); else CorpusIO.scan(path, List.of(), csv, sink);
         if (sourcePosition[0] != rows || interval[0] != intervals.size() || pieces.isEmpty()) {
             throw new IOException("source row count changed while sampling");
         }
@@ -68,4 +73,12 @@ final class PlanningSample {
         }
         return Table.of(columns, rows, intervals.stream().map(SampleWindow::sampleStart).toList()).withSampleWindows(intervals);
     }
+    static void scan(Path path, CsvOptions csv, long budget, org.graphtreeheap.orcleader.corpus.TableConsumer sink) throws IOException {
+        String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+        long batch = Math.min(4L << 20, budget);
+        if (name.endsWith(".parquet")) org.graphtreeheap.orcleader.corpus.ParquetTableReader.scan(path, List.of(), 128L << 20, batch, sink);
+        else if (name.endsWith(".orc")) org.graphtreeheap.orcleader.corpus.OrcTableReader.scan(path, List.of(), batch, sink);
+        else CorpusIO.scan(path, List.of(), csv, sink);
+    }
+
 }

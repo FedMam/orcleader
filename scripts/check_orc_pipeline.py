@@ -15,6 +15,7 @@ from check_corpus import PROJECT, classpath, source_hash
 from check_convert import run
 from check_oracle import CASES, same_values
 from check_plan import regression_sources
+from forecast_quality import validate, components
 
 
 def quality_metrics(plan, evidence):
@@ -94,10 +95,10 @@ def check(corpus, root, selected_cases):
             continue
         before = hashlib.sha256(source.read_bytes()).hexdigest()
         plan_path, converted = output / (label + '-plan.json'), output / (label + '.orc')
-        run(java + ['plan', '--format', 'orc', '--input', str(source), '--out', str(plan_path), '--max-candidates', str(budget),
-                    '--temp-dir', str(output / 'scratch')], output / (label + '-plan.log'))
-        plan = json.loads(plan_path.read_text())
         extra = ['--csv-schema', str(csv_schema)] if csv_schema else []
+        run(java + ['plan', '--format', 'orc', '--input', str(source), '--out', str(plan_path), '--max-candidates', str(budget),
+                    '--temp-dir', str(output / 'scratch')] + extra, output / (label + '-plan.log'))
+        plan = json.loads(plan_path.read_text())
         receipt = json.loads(run(java + ['convert', '--plan', str(plan_path), '--out', str(converted), '--json'] + extra, output / (label + '-convert.log')))
         verified = json.loads(run(java + ['verify', '--plan', str(plan_path), '--file', str(converted), '--json'] + extra, output / (label + '-verify.log')))
         if receipt != verified or receipt['status'] != 'verified':
@@ -124,17 +125,22 @@ def check(corpus, root, selected_cases):
             full = output / (label + '-full-evidence.json')
             run(java + ['plan', '--format', 'orc', '--input', str(source), '--out', str(full),
                         '--sample-rows', str(plan['source']['rows']), '--windows', '1', '--max-sample-bytes', str(128 << 20),
-                        '--max-millis', '600000', '--temp-dir', str(output / 'scratch')], output / (label + '-full-evidence.log'))
+                        '--max-millis', '600000', '--temp-dir', str(output / 'scratch')] + extra, output / (label + '-full-evidence.log'))
             evidence = json.loads(full.read_text())
-        normalized_error, regret = quality_metrics(plan, evidence)
-        result = dict(case=label, source_sha256=before, rows=receipt['rows'], columns=actual.num_columns,
+        probe_error, regret = quality_metrics(plan, evidence)
+        validate(receipt['predictionRelativeError'], regret, receipt['predictionScope'])
+        chosen = plan['trials'][plan['selectedTrial']]
+        component_errors = components(chosen['estimate'], receipt, ['dataBytes', 'indexBytes', 'stripeFooterBytes', 'tailBytes', 'framingBytes'])
+        result = dict(complete_sample=plan['sampling']['completeInput'], sampled_rows=plan['sampling']['sampledRows'], case=label, source_sha256=before, rows=receipt['rows'], columns=actual.num_columns,
                       file_bytes=receipt['fileBytes'], baseline_bytes=receipt['baselineBytes'],
-                      predicted_bytes=receipt['predictedBytes'], prediction_relative_error=receipt['predictionRelativeError'],
-                      normalized_prediction_relative_error=normalized_error, normalized_space_regret=regret,
+                      prediction_scope=receipt['predictionScope'], predicted_bytes=receipt['predictedBytes'], prediction_relative_error=receipt['predictionRelativeError'],
+                      probe_prediction_relative_error=probe_error, complete_space_regret=regret,
+                      component_errors=component_errors, probe_writes=len(chosen.get('probes', [])),
+                      calibration_rows=plan.get('evidence', {}).get('calibrationRows', 0), quality_passed=True,
                       full_space_evidence=evidence['searchComplete'] and evidence['sampling']['completeInput'], search_complete=plan['searchComplete'],
                       independent_full_round_trip=True, standalone_verify=True, cross_format_round_trip=True)
         results.append(result)
-        print(f'{label}: {receipt["fileBytes"]} bytes, baseline {receipt["baselineBytes"]}; normalized error {normalized_error}, regret {regret}; verified', flush=True)
+        print(f'{label}: {receipt["fileBytes"]} bytes, baseline {receipt["baselineBytes"]}; probe error {probe_error}, regret {regret}; verified', flush=True)
     # Full ClickBench unsigned fields must be refused, rather than silently becoming signed.
     import subprocess
     negative_results = []
@@ -149,7 +155,7 @@ def check(corpus, root, selected_cases):
         negative_results.append(dict(case=label, rejection='unsigned', no_output=True))
     report = dict(status='passed', product_source_sha256=source_hash(), pyarrow=pa.__version__, cases=results,
                   semantic_rejections=negative_results, run_directory=str(output),
-                  scope='full preservation and protocol; normalized forecast error/regret measured separately; stage 6 release quality gates remain separate',
+                  scope='production-file preservation and fixed development gates: size error <=20%, full-space regret <=10%; not held-out release evaluation',
                   validation_script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     (root / 'orc-pipeline-check.json').write_text(json.dumps(report, indent=2) + '\n')
 

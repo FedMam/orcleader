@@ -62,6 +62,7 @@ public final class ParquetConversion {
         String name = input.getFileName().toString().toLowerCase(Locale.ROOT);
         if (name.endsWith(".parquet")) FileInspection.footerSize(input);
         var schema = ConversionSchema.admit(input, plan, options);
+        if (plan.outputForecast() != null && plan.outputForecast().available() && !schema.parquet().toString().equals(plan.outputForecast().outputSchema())) throw new IOException("conversion schema differs from output forecast; rebuild the plan with --csv-schema");
         var layout = plan.selected().layout(); long groups = (plan.source().rows() - 1) / layout.rowGroupRows() + 1;
         long minimumGroupBytes = 64L * plan.schema().size() + Math.min(plan.source().rows(), layout.rowGroupRows()) * 16L * plan.schema().size();
         if (groups > options.maxColumnChunks() / plan.schema().size()) throw new IOException("output exceeds --max-column-chunks; footer cardinality limit");
@@ -83,7 +84,7 @@ public final class ParquetConversion {
             if (key != null && !Objects.equals(plan.versions().get("codecLibraries." + key), libraries.get(key))) throw new IOException("plan codec version mismatch: " + key);
         }
     }
-    private static Map<String, String> metadata(ConversionSchema schema, String planSha, ParquetPlan plan, List<ParquetCandidate> choices) {
+    static Map<String, String> metadata(ConversionSchema schema, String planSha, ParquetPlan plan, List<ParquetCandidate> choices) {
         var result = new TreeMap<>(schema.metadata());
         String key = "orcleader.conversion.v1"; int suffix = 0;
         while (result.containsKey(key)) key = "orcleader.conversion.v1." + ++suffix;
@@ -113,10 +114,11 @@ public final class ParquetConversion {
         }
         var identity = Identity.capture(selected);
         return new ConversionReport(binding.identity().sha(), binding.planSha(), identity.sha(), source.rows(), binding.identity().bytes(),
-                identity.bytes(), Files.size(baseline), plan.selected().predicted().totalBytes(), inspection.rowGroups(), inspection.dataBytes(),
+                identity.bytes(), Files.size(baseline), plan.outputForecast() != null && plan.outputForecast().available() ? plan.outputForecast().totalBytes() : plan.selected().predicted().totalBytes(), inspection.rowGroups(), inspection.dataBytes(),
                 inspection.indexBytes(), inspection.footerBytes(), inspection.encodings(), source.columnSha256(), binding.schema().parquet().toString(),
                 Map.of("rowGroupRows", plan.selected().layout().rowGroupRows(), "pageBytes", plan.selected().layout().pageBytes(),
-                        "dictionaryBytes", plan.selected().layout().dictionaryBytes(), "columns", binding.selected().stream().map(ParquetCandidate::toString).toList()));
+                        "dictionaryBytes", plan.selected().layout().dictionaryBytes(), "columns", binding.selected().stream().map(ParquetCandidate::toString).toList()),
+                plan.outputForecast() != null && plan.outputForecast().available() ? "output-schema-and-metadata-v1" : "normalized schema; output metadata excluded");
     }
     static void scan(Path input, CsvOptions csv, ConversionOptions options, TableConsumer sink) throws IOException {
         String name = input.getFileName().toString().toLowerCase(Locale.ROOT);

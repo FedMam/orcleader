@@ -15,6 +15,7 @@ import pyarrow.orc as orc
 from check_corpus import PROJECT, classpath, source_hash
 from check_oracle import CASES, same_values
 from check_plan import regression_sources
+from forecast_quality import validate, components
 
 
 def run(command, log):
@@ -66,9 +67,9 @@ def check(corpus, output):
     for label, source, csv_schema, budget in cases:
         before = hashlib.sha256(source.read_bytes()).hexdigest()
         plan, converted = output / (label + '-plan.json'), output / (label + '.parquet')
-        run(java + ['plan', '--input', str(source), '--out', str(plan), '--max-candidates', str(budget),
-                    '--temp-dir', str(output / 'scratch')], output / (label + '-plan.log'))
         extra = ['--csv-schema', str(csv_schema)] if csv_schema else []
+        run(java + ['plan', '--input', str(source), '--out', str(plan), '--max-candidates', str(budget),
+                    '--temp-dir', str(output / 'scratch')] + extra, output / (label + '-plan.log'))
         receipt = json.loads(run(java + ['convert', '--plan', str(plan), '--out', str(converted), '--json'] + extra,
                                  output / (label + '-convert.log')))
         verified = json.loads(run(java + ['verify', '--plan', str(plan), '--file', str(converted), '--json'] + extra,
@@ -90,9 +91,13 @@ def check(corpus, output):
             raise RuntimeError(label + ': incorrect savings claim')
         if sum(receipt[k] for k in ('dataBytes', 'indexBytes', 'footerBytes', 'framingBytes')) != receipt['fileBytes']:
             raise RuntimeError(label + ': incorrect byte accounting')
-        results.append(dict(case=label, source_sha256=before, rows=receipt['rows'], columns=len(actual.schema),
-                            file_bytes=receipt['fileBytes'], baseline_bytes=receipt['baselineBytes'],
-                            reduced_vs_baseline=receipt['reducedVsBaseline'], prediction_relative_error=receipt['predictionRelativeError'],
+        saved_plan = json.loads(plan.read_text())
+        forecast = saved_plan['outputForecast']
+        validate(receipt['predictionRelativeError'], None, receipt['predictionScope'])
+        component_errors = components(forecast, receipt, ['dataBytes', 'indexBytes', 'footerBytes', 'framingBytes'])
+        results.append(dict(complete_sample=saved_plan['sampling']['completeInput'], sampled_rows=saved_plan['sampling']['sampledRows'], case=label, source_sha256=before, rows=receipt['rows'], columns=len(actual.schema),
+                            file_bytes=receipt['fileBytes'], baseline_bytes=receipt['baselineBytes'], predicted_bytes=receipt['predictedBytes'], prediction_scope=receipt['predictionScope'],
+                            component_errors=component_errors, quality_passed=True, reduced_vs_baseline=receipt['reducedVsBaseline'], prediction_relative_error=receipt['predictionRelativeError'],
                             independent_full_round_trip=True, standalone_verify=True))
         print(f'{label}: {receipt["rows"]} rows, {receipt["fileBytes"]} bytes, baseline {receipt["baselineBytes"]}, verified', flush=True)
     report = dict(status='passed', product_source_sha256=source_hash(), pyarrow=pa.__version__, cases=results,

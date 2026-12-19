@@ -57,6 +57,13 @@ public final class PlanIO {
 
     private static void validate(ParquetPlan plan) throws IOException {
         try {
+            if (plan.outputForecast() != null) {
+                plan.outputForecast().validate(plan.source().rows());
+                if (!plan.outputForecast().groupWeights().isEmpty()) {
+                    require(plan.outputForecast().groupWeights().size() == plan.outputForecast().windows().stream().filter(w -> "weighted-production-row-group".equals(w.kind())).count(), "forecast window/weight mismatch");
+                    require(plan.outputForecast().groupWeights().stream().mapToDouble(Double::doubleValue).sum() == plan.source().rows() / plan.selected().layout().rowGroupRows(), "forecast weights do not cover output groups");
+                }
+            }
             require(plan.schemaVersion() == ParquetPlan.VERSION && ParquetPlan.MODEL.equals(plan.modelVersion()), "invalid plan version");
             require(plan.source().rows() > 0 && plan.source().bytes() > 0 && plan.source().sha256().matches("[0-9a-f]{64}"), "invalid source");
             java.util.Objects.requireNonNull(plan.source().path());

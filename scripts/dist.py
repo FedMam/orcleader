@@ -1,23 +1,34 @@
 #!/usr/bin/env python3
-"""Create a portable thin-JAR distribution after mvn package."""
+"""Create a portable thin-JAR distribution from a verified build inventory."""
 from pathlib import Path
 import zipfile
+from build_artifacts import MANIFEST, capture, unchanged
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def create(root=ROOT):
+    build = capture(root / 'target', root)
+    output = root / 'target' / (build.jar.stem + '.zip')
+    staging = output.with_suffix('.zip.tmp')
+    files = [(build.jar, build.jar.name), (build.directory / MANIFEST, MANIFEST)]
+    files += [(path, 'lib/' + path.name) for path in build.libraries]
+    files += [(root / 'bin/orcleader', 'bin/orcleader'), (root / 'docs/DISTRIBUTION.md', 'README.md')]
+    files += [(p, 'docs/' + p.name) for p in sorted((root / 'docs').glob('*.md'))]
+    files += [(p, 'evaluation/' + p.name) for p in sorted((root / 'evaluation').glob('*.json'))]
+    try:
+        with zipfile.ZipFile(staging, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for path, name in files:
+                if name == 'README.md':
+                    archive.writestr('orcleader/' + name, path.read_text().replace('](STAGE-', '](docs/STAGE-'))
+                else:
+                    archive.write(path, 'orcleader/' + name)
+        unchanged(build, root)
+        staging.replace(output)
+    finally:
+        staging.unlink(missing_ok=True)
+    return output
+
+
 if __name__ == '__main__':
-    jar = ROOT / 'target/orcleader-1.0-SNAPSHOT.jar'
-    libraries = sorted((ROOT / 'target/lib').glob('*.jar'))
-    if not jar.is_file() or not libraries:
-        raise SystemExit('Build first: mvn package')
-    output = ROOT / 'target/orcleader-1.0-SNAPSHOT.zip'
-    files = [(jar, jar.name)] + [(p, 'lib/' + p.name) for p in libraries]
-    files += [(ROOT / 'bin/orcleader', 'bin/orcleader'), (ROOT / 'docs/DISTRIBUTION.md', 'README.md')]
-    files += [(p, 'docs/' + p.name) for p in sorted((ROOT / 'docs').glob('*.md'))]
-    files += [(p, 'evaluation/' + p.name) for p in sorted((ROOT / 'evaluation').glob('*.json'))]
-    with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-        for path, name in files:
-            if name == 'README.md':
-                archive.writestr('orcleader/' + name, path.read_text().replace('](STAGE-', '](docs/STAGE-'))
-            else:
-                archive.write(path, 'orcleader/' + name)
-    print(output)
+    print(create())

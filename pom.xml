@@ -110,8 +110,30 @@
                 <version>3.8.1</version>
                 <executions><execution><id>runtime-libraries</id><phase>package</phase>
                     <goals><goal>copy-dependencies</goal></goals>
-                    <configuration><includeScope>runtime</includeScope><outputDirectory>${project.build.directory}/lib</outputDirectory></configuration>
+                    <configuration><includeScope>runtime</includeScope><overWriteReleases>true</overWriteReleases><overWriteSnapshots>true</overWriteSnapshots><outputDirectory>${project.build.directory}/lib</outputDirectory></configuration>
                 </execution></executions>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution><id>source-provenance</id><phase>prepare-package</phase><goals><goal>exec</goal></goals>
+                        <configuration><executable>${java.home}/bin/java</executable><arguments>
+                            <argument>--source</argument><argument>17</argument>
+                            <argument>${project.basedir}/src/build-tools/BuildManifest.java</argument><argument>source</argument>
+                            <argument>${project.basedir}</argument><argument>${project.build.outputDirectory}/META-INF/orcleader-build.properties</argument>
+                        </arguments></configuration>
+                    </execution>
+                    <execution><id>runtime-provenance</id><phase>package</phase><goals><goal>exec</goal></goals>
+                        <configuration><executable>${java.home}/bin/java</executable><arguments>
+                            <argument>--source</argument><argument>17</argument>
+                            <argument>${project.basedir}/src/build-tools/BuildManifest.java</argument><argument>runtime</argument>
+                            <argument>${project.basedir}</argument><argument>${project.build.directory}/runtime-manifest.properties</argument>
+                            <argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+                        </arguments></configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

@@ -164,3 +164,15 @@ macOS `/usr/bin/time -l` и Linux `/usr/bin/time -v`.
 `python scripts/dist.py` создаёт переносимый ZIP с JAR, lib, launcher,
 инструкцией, протоколом и результатами. Сохраняйте lib рядом с JAR.
 Подробная инструкция для архива: [DISTRIBUTION.md](DISTRIBUTION.md).
+
+
+## Исправления последующего ревью
+
+Проверка этапа 6 выявила проблемы атрибуции бинарника, проверки содержимого ZIP
+и его runtime-состава. Они исправлены вместе с отрицательными тестами RSS.
+Текущая проверка: 170 Java- и 38 Python-тестов. Maven package/verify создаёт
+source stamp в JAR и runtime-manifest.properties; оценка и упаковка требуют
+согласованную сборку. ZIP включает этот манифест. Подробности и повторные метрики:
+[STAGE-6-REVIEW-FIXES.md](STAGE-6-REVIEW-FIXES.md),
+[review-fixes-results.json](../evaluation/review-fixes-results.json).
+Первоначальные результаты v1 выше сохранены как история оценки.

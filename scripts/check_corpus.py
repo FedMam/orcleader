@@ -52,13 +52,13 @@ def classpath():
                 if p.attrib['name'] == 'java.class.path')
 
 
-def source_hash():
+def source_hash(project=PROJECT):
     digest = hashlib.sha256()
-    for path in sorted((PROJECT / 'src').rglob('*')):
+    for path in sorted((project / 'src').rglob('*')):
         if path.is_file():
-            digest.update(str(path.relative_to(PROJECT)).encode())
+            digest.update(str(path.relative_to(project)).encode())
             digest.update(path.read_bytes())
-    digest.update((PROJECT / 'pom.xml').read_bytes())
+    digest.update((project / 'pom.xml').read_bytes())
     return digest.hexdigest()
 
 

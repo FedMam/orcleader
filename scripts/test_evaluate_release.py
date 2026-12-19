@@ -57,5 +57,57 @@ class ReleaseGatesTest(unittest.TestCase):
                 fetch(dict(sources=[source]), folder)
 
 
+class ResourceLimitsTest(unittest.TestCase):
+    def setUp(self):
+        self.metrics = dict(seconds=.1, peak_rss_bytes=1 << 20, exit_code=0, timed_out=False)
+        self.protocol = dict(rss_limit_mib=1)
+
+    def test_exact_rss_limit_is_allowed_and_excess_is_rejected(self):
+        from evaluate_release import validate_resources
+        validate_resources(self.metrics, 1, self.protocol)
+        self.metrics['peak_rss_bytes'] += 1
+        with self.assertRaisesRegex(RuntimeError, 'RSS budget exceeded'):
+            validate_resources(self.metrics, 1, self.protocol)
+
+    def test_missing_rss_and_failed_process_are_rejected(self):
+        from evaluate_release import validate_resources
+        for changes in [dict(peak_rss_bytes=None), dict(peak_rss_bytes=-1), dict(exit_code=1), dict(timed_out=True), dict(seconds=2)]:
+            with self.assertRaises(RuntimeError):
+                validate_resources(dict(self.metrics, **changes), 1, self.protocol)
+
+    def test_platform_rss_units_and_final_measurement(self):
+        from evaluate_release import parse_rss
+        self.assertEqual(1234, parse_rss('1234 maximum resident set size', 'Darwin'))
+        self.assertEqual(1234 * 1024, parse_rss('Maximum resident set size (kbytes): 1234', 'Linux'))
+        self.assertEqual(2048, parse_rss('Maximum resident set size (kbytes): 9999\nMaximum resident set size (kbytes): 2', 'Linux'))
+        self.assertIsNone(parse_rss('no measurement', 'Linux'))
+
+    def test_profile_enforces_rss_on_actual_process_result(self):
+        from evaluate_release import profile
+        from unittest.mock import patch
+        class Process:
+            def __init__(self, *args, **kwargs):
+                kwargs['stderr'].write('3145728 maximum resident set size\n')
+            def wait(self, timeout=None):
+                return 0
+        with tempfile.TemporaryDirectory() as name, patch('evaluate_release.platform.system', return_value='Darwin'), patch('evaluate_release.subprocess.Popen', Process):
+            with self.assertRaisesRegex(RuntimeError, 'RSS budget exceeded'):
+                profile(['dummy'], Path(name) / 'phase', 1, self.protocol)
+            metrics = json.loads((Path(name) / 'phase.resources.json').read_text())
+            self.assertEqual(3145728, metrics['peak_rss_bytes'])
+
+    def test_timeout_kills_the_process_group_and_records_failure(self):
+        import subprocess
+        from evaluate_release import profile
+        from unittest.mock import Mock, patch
+        process = Mock(pid=1234); process.wait.side_effect = [subprocess.TimeoutExpired('dummy', 1), -9]
+        with tempfile.TemporaryDirectory() as name, patch('evaluate_release.subprocess.Popen', return_value=process), patch('evaluate_release.os.killpg') as kill:
+            with self.assertRaisesRegex(RuntimeError, 'wall-time budget'):
+                profile(['dummy'], Path(name) / 'phase', .01, self.protocol)
+            kill.assert_called_once()
+            self.assertEqual(1234, kill.call_args.args[0])
+            self.assertTrue(json.loads((Path(name) / 'phase.resources.json').read_text())['timed_out'])
+
+
 if __name__ == '__main__':
     unittest.main()

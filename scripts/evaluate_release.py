@@ -18,6 +18,7 @@ import subprocess
 import time
 import urllib.request
 import zipfile
+from build_artifacts import capture, unchanged
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / 'evaluation/protocol-v1.json'
@@ -117,24 +118,45 @@ def prepare(protocol, sources, output):
     return manifest
 
 
+def parse_rss(text, system):
+    pattern = r'(\d+)\s+maximum resident set size' if system == 'Darwin' else r'Maximum resident set size \(kbytes\):\s*(\d+)'
+    values = re.findall(pattern, text)
+    return int(values[-1]) * (1 if system == 'Darwin' else 1024) if values else None
+
+
+def validate_resources(metrics, timeout, protocol):
+    if metrics['timed_out'] or metrics['seconds'] > timeout:
+        raise RuntimeError('Phase wall-time budget exceeded')
+    if metrics['exit_code']:
+        raise RuntimeError('Phase returned nonzero exit code')
+    rss = metrics['peak_rss_bytes']
+    if type(rss) is not int or rss < 0:
+        raise RuntimeError('Phase RSS measurement is missing/invalid')
+    if rss > protocol['rss_limit_mib'] << 20:
+        raise RuntimeError('Phase RSS budget exceeded')
+
+
 def profile(command, prefix, timeout, protocol):
     stdout, stderr = prefix.with_suffix('.stdout'), prefix.with_suffix('.stderr')
-    timer = ['/usr/bin/time', '-l'] if platform.system() == 'Darwin' else ['/usr/bin/time', '-v']
+    system = platform.system()
+    timer = ['/usr/bin/time', '-l'] if system == 'Darwin' else ['/usr/bin/time', '-v']
     started = time.monotonic()
+    timed_out = False
     with stdout.open('w') as out, stderr.open('w') as err:
         process = subprocess.Popen(timer + command, stdout=out, stderr=err, start_new_session=True)
         try:
             code = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL); process.wait()
-            raise RuntimeError('Phase wall-time budget exceeded: ' + prefix.name)
-    text = stderr.read_text()
-    match = re.search(r'(\d+)\s+maximum resident set size', text) if platform.system() == 'Darwin' else re.search(r'Maximum resident set size \(kbytes\):\s*(\d+)', text)
-    rss = int(match.group(1)) * (1 if platform.system() == 'Darwin' else 1024) if match else None
-    metrics = dict(seconds=time.monotonic() - started, peak_rss_bytes=rss, exit_code=code, command=command)
+            timed_out = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            code = process.wait()
+    metrics = dict(seconds=time.monotonic() - started, peak_rss_bytes=parse_rss(stderr.read_text(), system),
+                   exit_code=code, timed_out=timed_out, command=command)
     prefix.with_suffix('.resources.json').write_text(json.dumps(metrics, indent=2) + '\n')
-    if code or rss is None or rss > protocol['rss_limit_mib'] << 20:
-        raise RuntimeError('Phase failed or RSS budget unverified/exceeded: ' + prefix.name)
+    validate_resources(metrics, timeout, protocol)
     return stdout.read_text(), metrics
 
 
@@ -142,19 +164,22 @@ def evaluate(output, protocol, manifest):
     import pyarrow.parquet as pq
     import pyarrow.orc as orc
     from check_oracle import same_values
-    from check_corpus import source_hash
-    jar = ROOT / 'target/orcleader-1.0-SNAPSHOT.jar'
-    cp = str(jar) + os.pathsep + str(ROOT / 'target/lib/*')
+    build = capture(ROOT / 'target', ROOT)
+    jar = build.jar
+    cp = os.pathsep.join(map(str, (jar, *build.libraries)))
     subprocess.run(['javac', '--release', '17', '-cp', cp, '-d', str(output), str(ROOT / 'evaluation/EvaluationDriver.java')], check=True)
     java = ['java', '-Xmx' + str(protocol['heap_mib']) + 'm']
     cli = java + ['-jar', str(jar)]
     helper = java + ['-cp', str(output) + os.pathsep + cp, 'org.graphtreeheap.orcleader.convert.EvaluationDriver']
-    source_before = source_hash()
+    source_before = build.fingerprint['source_sha256']
     results = []
-    frozen = dict(product_source_sha256=source_before, protocol_sha256=digest(PROTOCOL),
+    frozen = dict(product_source_sha256=source_before, build_artifacts=build.fingerprint, protocol_sha256=digest(PROTOCOL),
                   generator_and_evaluator_sha256=digest(Path(__file__)), helper_sha256=digest(ROOT / 'evaluation/EvaluationDriver.java'),
                   platform=platform.platform(), machine=platform.machine(), processors=os.cpu_count(),
                   java=subprocess.run(['java', '-version'], capture_output=True, text=True, check=True).stderr)
+    compiled_helper = {str(p.relative_to(output)): digest(p) for p in (output / 'org').rglob('*.class')}
+    scripts = {str(p.relative_to(ROOT)): digest(p) for p in (ROOT / 'scripts').glob('*.py')}
+    frozen.update(compiled_helper_sha256=compiled_helper, scripts_sha256=scripts)
     (output / 'frozen.json').write_text(json.dumps(frozen, indent=2) + '\n')
     for entry in manifest:
         for fmt in ('parquet', 'orc'):
@@ -206,8 +231,6 @@ def evaluate(output, protocol, manifest):
             results.append(case)
             print(entry['case'], fmt, case['status'], case.get('prediction_error', case.get('reason')), flush=True)
             (output / 'cases.json').write_text(json.dumps(results, indent=2) + '\n')
-    if source_before != source_hash() or frozen['protocol_sha256'] != digest(PROTOCOL):
-        raise RuntimeError('Product/protocol changed during evaluation')
     negatives = []
     import pyarrow as pa
     for name, table in [('empty', pa.table({'id': pa.array([], type=pa.int32())})),
@@ -217,6 +240,12 @@ def evaluate(output, protocol, manifest):
             saved = output / (name + '-' + fmt + '.json')
             checked = subprocess.run(cli + ['plan', '--format', fmt, '--input', str(path), '--out', str(saved)], capture_output=True, text=True, timeout=protocol['phase_timeout_seconds'])
             negatives.append(dict(case=name, format=fmt, passed=checked.returncode != 0 and not saved.exists(), diagnostic=checked.stderr))
+    unchanged(build, ROOT)
+    if (frozen['protocol_sha256'] != digest(PROTOCOL)
+            or frozen['helper_sha256'] != digest(ROOT / 'evaluation/EvaluationDriver.java')
+            or scripts != {str(p.relative_to(ROOT)): digest(p) for p in (ROOT / 'scripts').glob('*.py')}
+            or compiled_helper != {str(p.relative_to(output)): digest(p) for p in (output / 'org').rglob('*.class')}):
+        raise RuntimeError('Evaluation code/protocol changed during evaluation')
     summary = summarize(results, protocol)
     report = dict(status='passed' if all(g['passed_gates'] for g in summary.values()) and all(n['passed'] for n in negatives) else 'failed', frozen=frozen,
                   protocol=protocol, formats=summary, cases=results, expected_rejections=negatives,

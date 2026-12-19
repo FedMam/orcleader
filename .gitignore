@@ -25,6 +25,9 @@ replay_pid*
 
 # Maven
 target/
+# Root-level build outputs; src/build-tools contains versioned build-tool sources.
+/build/
+/dist/
 pom.xml.tag
 pom.xml.releaseBackup
 pom.xml.versionsBackup

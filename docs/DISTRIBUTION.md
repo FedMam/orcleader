@@ -21,7 +21,9 @@ java -Xmx768m -jar orcleader-1.0-SNAPSHOT.jar verify --plan plan.json --file res
 Альтернатива при наличии Python 3: `python3 bin/orcleader --help`.
 Она устанавливает heap 768 MiB; изменить его можно через `ORCLEADER_HEAP`.
 При копировании приложения сохраняйте каталог `lib` рядом с JAR.
-Нельзя переносить один JAR без его зависимостей.
+Нельзя переносить один JAR без его зависимостей. В архиве также есть
+`runtime-manifest.properties` с хешами приложения и библиотек; сохраняйте его
+для проверок целостности и состава дистрибутива.
 
 Поддерживаются плоские boolean, целые, float/double, string/binary, date,
 timestamp millis/micros и decimal до precision 38, в пределах описанных

@@ -1,0 +1,1085 @@
+{
+  "status": "passed",
+  "frozen": {
+    "product_source_sha256": "1372093238797544fecd05b596201f919c2baf0aa19ff990ae9818b00f622dff",
+    "protocol_sha256": "31bd956a1679431e1e1068f7ff7f026e956c0a5d751b26f8aa86b7ffc2675b6c",
+    "generator_and_evaluator_sha256": "f01813624b481629220a7890e3b4b8ed6b079ec2331d2a274621dbe819f5b5c8",
+    "helper_sha256": "d376b2ad8e627290c910b357e3942d674531ed92f5b7c93b1556507f809aa66f",
+    "platform": "macOS-26.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "processors": 14,
+    "java": "openjdk version \"27\" 2026-09-15\nOpenJDK Runtime Environment (build 27+35-2325)\nOpenJDK 64-Bit Server VM (build 27+35-2325, mixed mode, sharing)\n"
+  },
+  "formats": {
+    "parquet": {
+      "attempted": 9,
+      "passed": 9,
+      "failed": 0,
+      "complete_samples": 7,
+      "partial_samples": 2,
+      "regret_examples": 7,
+      "unreliable": 2,
+      "incomplete_search": 0,
+      "incomplete_full_configuration_search": 9,
+      "prediction_median": 0.0,
+      "prediction_p95": 0.017747378570567674,
+      "regret_median": 0.0,
+      "regret_p95": 0.003616636528028933,
+      "minimum_fraction": 0.8571428571428571,
+      "passed_gates": true
+    },
+    "orc": {
+      "attempted": 9,
+      "passed": 9,
+      "failed": 0,
+      "complete_samples": 7,
+      "partial_samples": 2,
+      "regret_examples": 7,
+      "unreliable": 9,
+      "incomplete_search": 0,
+      "incomplete_full_configuration_search": 0,
+      "prediction_median": 0.000481000481000481,
+      "prediction_p95": 0.09118810429346505,
+      "regret_median": 0.0,
+      "regret_p95": 0.0,
+      "minimum_fraction": 1.0,
+      "passed_gates": true
+    }
+  },
+  "cases": [
+    {
+      "case": "wine-white",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "36236d4446dc90520785852c3411d27e7d5400c31b58b6a33472bfaa10810af5",
+      "status": "passed",
+      "rows": 4898,
+      "actual_bytes": 21846,
+      "predicted_bytes": 21846,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 21846,
+      "oracle_candidates": 72,
+      "regret": 0.0,
+      "baselines": {
+        "source": 24569,
+        "library_defaults": 19270,
+        "fixed": 37393
+      },
+      "savings": {
+        "source": 0.11083072164109244,
+        "library_defaults": -0.13367929423975092,
+        "fixed": 0.41577300564276737
+      },
+      "best_measured_bytes": 19270,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 2.43256125,
+          "peak_rss_bytes": 404865024
+        },
+        "convert": {
+          "seconds": 1.2212755830000002,
+          "peak_rss_bytes": 206258176
+        },
+        "verify": {
+          "seconds": 1.0090526669999997,
+          "peak_rss_bytes": 197443584
+        },
+        "evidence": {
+          "seconds": 2.1525940420000005,
+          "peak_rss_bytes": 418660352
+        }
+      }
+    },
+    {
+      "case": "wine-white",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "36236d4446dc90520785852c3411d27e7d5400c31b58b6a33472bfaa10810af5",
+      "status": "passed",
+      "rows": 4898,
+      "actual_bytes": 22609,
+      "predicted_bytes": 22610,
+      "prediction_error": 4.4230173824583133e-05,
+      "complete_sample": true,
+      "oracle_bytes": 22609,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 24569,
+        "library_defaults": 19768,
+        "fixed": 27916
+      },
+      "savings": {
+        "source": 0.07977532663112052,
+        "library_defaults": -0.1437171185754755,
+        "fixed": 0.19010603238286286
+      },
+      "best_measured_bytes": 19768,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.6523396669999997,
+          "peak_rss_bytes": 232587264
+        },
+        "convert": {
+          "seconds": 0.83995,
+          "peak_rss_bytes": 185024512
+        },
+        "verify": {
+          "seconds": 0.8351309580000006,
+          "peak_rss_bytes": 198803456
+        },
+        "evidence": {
+          "seconds": 1.167777375,
+          "peak_rss_bytes": 230670336
+        }
+      }
+    },
+    {
+      "case": "abalone",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "3f9cc6d38f67c1b171538faf62e0aa44317d83ffd7f519ca5166092919bdabcc",
+      "status": "passed",
+      "rows": 4177,
+      "actual_bytes": 7777,
+      "predicted_bytes": 7777,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 7777,
+      "oracle_candidates": 96,
+      "regret": 0.0,
+      "baselines": {
+        "source": 8657,
+        "library_defaults": 7082,
+        "fixed": 19571
+      },
+      "savings": {
+        "source": 0.10165184243964422,
+        "library_defaults": -0.09813611974018639,
+        "fixed": 0.6026263348832456
+      },
+      "best_measured_bytes": 7082,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 2.4027971249999993,
+          "peak_rss_bytes": 427016192
+        },
+        "convert": {
+          "seconds": 1.059081749999999,
+          "peak_rss_bytes": 209698816
+        },
+        "verify": {
+          "seconds": 0.9985074159999989,
+          "peak_rss_bytes": 201883648
+        },
+        "evidence": {
+          "seconds": 2.5666216669999997,
+          "peak_rss_bytes": 290177024
+        }
+      }
+    },
+    {
+      "case": "abalone",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "3f9cc6d38f67c1b171538faf62e0aa44317d83ffd7f519ca5166092919bdabcc",
+      "status": "passed",
+      "rows": 4177,
+      "actual_bytes": 8316,
+      "predicted_bytes": 8312,
+      "prediction_error": 0.000481000481000481,
+      "complete_sample": true,
+      "oracle_bytes": 8316,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 8657,
+        "library_defaults": 7464,
+        "fixed": 10060
+      },
+      "savings": {
+        "source": 0.03939008894536213,
+        "library_defaults": -0.11414790996784566,
+        "fixed": 0.17335984095427434
+      },
+      "best_measured_bytes": 7464,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.4900529159999998,
+          "peak_rss_bytes": 262619136
+        },
+        "convert": {
+          "seconds": 0.8919608329999988,
+          "peak_rss_bytes": 186810368
+        },
+        "verify": {
+          "seconds": 0.8433262920000004,
+          "peak_rss_bytes": 188268544
+        },
+        "evidence": {
+          "seconds": 1.1671812909999986,
+          "peak_rss_bytes": 231981056
+        }
+      }
+    },
+    {
+      "case": "null-constant",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "2174e52e11efa67f718f6209937080932d874b0dba954bfc2b84a9e77f7ea4b4",
+      "status": "passed",
+      "rows": 2000,
+      "actual_bytes": 1110,
+      "predicted_bytes": 1110,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 1106,
+      "oracle_candidates": 96,
+      "regret": 0.003616636528028933,
+      "baselines": {
+        "source": 1081,
+        "library_defaults": 1024,
+        "fixed": 1353
+      },
+      "savings": {
+        "source": -0.02682701202590194,
+        "library_defaults": -0.083984375,
+        "fixed": 0.17960088691796008
+      },
+      "best_measured_bytes": 1024,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.6320959160000008,
+          "peak_rss_bytes": 225001472
+        },
+        "convert": {
+          "seconds": 0.940915792000002,
+          "peak_rss_bytes": 209174528
+        },
+        "verify": {
+          "seconds": 1.102790707999997,
+          "peak_rss_bytes": 206766080
+        },
+        "evidence": {
+          "seconds": 2.289128957999999,
+          "peak_rss_bytes": 367411200
+        }
+      }
+    },
+    {
+      "case": "null-constant",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "2174e52e11efa67f718f6209937080932d874b0dba954bfc2b84a9e77f7ea4b4",
+      "status": "passed",
+      "rows": 2000,
+      "actual_bytes": 879,
+      "predicted_bytes": 874,
+      "prediction_error": 0.005688282138794084,
+      "complete_sample": true,
+      "oracle_bytes": 879,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 1081,
+        "library_defaults": 597,
+        "fixed": 643
+      },
+      "savings": {
+        "source": 0.1868640148011101,
+        "library_defaults": -0.4723618090452261,
+        "fixed": -0.36702954898911355
+      },
+      "best_measured_bytes": 597,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.493323334000003,
+          "peak_rss_bytes": 224919552
+        },
+        "convert": {
+          "seconds": 0.8269146250000006,
+          "peak_rss_bytes": 186105856
+        },
+        "verify": {
+          "seconds": 0.8326117080000017,
+          "peak_rss_bytes": 186433536
+        },
+        "evidence": {
+          "seconds": 1.107951374999999,
+          "peak_rss_bytes": 225214464
+        }
+      }
+    },
+    {
+      "case": "numeric-runs",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "abc7325137c898dad711c1c55ed494c24b0b4bbb9be1fcb24a9641d948bbe885",
+      "status": "passed",
+      "rows": 3072,
+      "actual_bytes": 1366,
+      "predicted_bytes": 1366,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 1366,
+      "oracle_candidates": 72,
+      "regret": 0.0,
+      "baselines": {
+        "source": 9479,
+        "library_defaults": 25903,
+        "fixed": 15649
+      },
+      "savings": {
+        "source": 0.8558919717269754,
+        "library_defaults": 0.9472647955835232,
+        "fixed": 0.9127100773212345
+      },
+      "best_measured_bytes": 1366,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.714812207999998,
+          "peak_rss_bytes": 243875840
+        },
+        "convert": {
+          "seconds": 0.9564614999999961,
+          "peak_rss_bytes": 194920448
+        },
+        "verify": {
+          "seconds": 0.9477216249999998,
+          "peak_rss_bytes": 196395008
+        },
+        "evidence": {
+          "seconds": 2.0675135839999967,
+          "peak_rss_bytes": 252018688
+        }
+      }
+    },
+    {
+      "case": "numeric-runs",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "abc7325137c898dad711c1c55ed494c24b0b4bbb9be1fcb24a9641d948bbe885",
+      "status": "passed",
+      "rows": 3072,
+      "actual_bytes": 1243,
+      "predicted_bytes": 1242,
+      "prediction_error": 0.0008045052292839903,
+      "complete_sample": true,
+      "oracle_bytes": 1243,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 9479,
+        "library_defaults": 823,
+        "fixed": 1003
+      },
+      "savings": {
+        "source": 0.8688680240531702,
+        "library_defaults": -0.5103280680437424,
+        "fixed": -0.23928215353938184
+      },
+      "best_measured_bytes": 823,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.6634849170000052,
+          "peak_rss_bytes": 223510528
+        },
+        "convert": {
+          "seconds": 0.8366201669999995,
+          "peak_rss_bytes": 182304768
+        },
+        "verify": {
+          "seconds": 0.8376288340000002,
+          "peak_rss_bytes": 184074240
+        },
+        "evidence": {
+          "seconds": 1.1059288330000001,
+          "peak_rss_bytes": 216481792
+        }
+      }
+    },
+    {
+      "case": "uuid-prefix",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "08a95b920097c4c25484cb41039053c33d7a887f03e23f5f16e1fdd98b2c3e87",
+      "status": "passed",
+      "rows": 1536,
+      "actual_bytes": 52418,
+      "predicted_bytes": 52418,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 52418,
+      "oracle_candidates": 128,
+      "regret": 0.0,
+      "baselines": {
+        "source": 31047,
+        "library_defaults": 58423,
+        "fixed": 59552
+      },
+      "savings": {
+        "source": -0.6883434792411505,
+        "library_defaults": 0.10278486212621742,
+        "fixed": 0.1197944653412144
+      },
+      "best_measured_bytes": 52418,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.7053289580000026,
+          "peak_rss_bytes": 270204928
+        },
+        "convert": {
+          "seconds": 0.9485616250000035,
+          "peak_rss_bytes": 211206144
+        },
+        "verify": {
+          "seconds": 1.0022812910000027,
+          "peak_rss_bytes": 207192064
+        },
+        "evidence": {
+          "seconds": 2.7463525410000003,
+          "peak_rss_bytes": 274350080
+        }
+      }
+    },
+    {
+      "case": "uuid-prefix",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "08a95b920097c4c25484cb41039053c33d7a887f03e23f5f16e1fdd98b2c3e87",
+      "status": "passed",
+      "rows": 1536,
+      "actual_bytes": 28154,
+      "predicted_bytes": 28153,
+      "prediction_error": 3.551893159053776e-05,
+      "complete_sample": true,
+      "oracle_bytes": 28154,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 31047,
+        "library_defaults": 26929,
+        "fixed": 27935
+      },
+      "savings": {
+        "source": 0.09318130576223145,
+        "library_defaults": -0.04548999220171562,
+        "fixed": -0.007839627707177376
+      },
+      "best_measured_bytes": 26929,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.491184957999998,
+          "peak_rss_bytes": 254623744
+        },
+        "convert": {
+          "seconds": 0.8421440830000009,
+          "peak_rss_bytes": 191021056
+        },
+        "verify": {
+          "seconds": 0.8384001249999997,
+          "peak_rss_bytes": 186056704
+        },
+        "evidence": {
+          "seconds": 1.1606806659999975,
+          "peak_rss_bytes": 234881024
+        }
+      }
+    },
+    {
+      "case": "decimal-time",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "b0ae5b37e765425e13e520b8274b7ca797fea1038b22a53de52010f071938e53",
+      "status": "passed",
+      "rows": 4096,
+      "actual_bytes": 21900,
+      "predicted_bytes": 21900,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 21900,
+      "oracle_candidates": 72,
+      "regret": 0.0,
+      "baselines": {
+        "source": 49824,
+        "library_defaults": 65396,
+        "fixed": 58641
+      },
+      "savings": {
+        "source": 0.5604527938342967,
+        "library_defaults": 0.6651171325463331,
+        "fixed": 0.6265411572108252
+      },
+      "best_measured_bytes": 21900,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 2.0943849589999957,
+          "peak_rss_bytes": 355581952
+        },
+        "convert": {
+          "seconds": 1.0004593750000055,
+          "peak_rss_bytes": 195297280
+        },
+        "verify": {
+          "seconds": 1.0027377910000013,
+          "peak_rss_bytes": 212795392
+        },
+        "evidence": {
+          "seconds": 2.1992235419999986,
+          "peak_rss_bytes": 433913856
+        }
+      }
+    },
+    {
+      "case": "decimal-time",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "b0ae5b37e765425e13e520b8274b7ca797fea1038b22a53de52010f071938e53",
+      "status": "passed",
+      "rows": 4096,
+      "actual_bytes": 30239,
+      "predicted_bytes": 30236,
+      "prediction_error": 9.920962994808029e-05,
+      "complete_sample": true,
+      "oracle_bytes": 30239,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 49824,
+        "library_defaults": 29889,
+        "fixed": 30291
+      },
+      "savings": {
+        "source": 0.39308365446371224,
+        "library_defaults": -0.011709993643146307,
+        "fixed": 0.0017166815225644581
+      },
+      "best_measured_bytes": 29889,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.551036124999996,
+          "peak_rss_bytes": 313769984
+        },
+        "convert": {
+          "seconds": 0.8897035410000029,
+          "peak_rss_bytes": 214335488
+        },
+        "verify": {
+          "seconds": 0.8881476249999949,
+          "peak_rss_bytes": 207831040
+        },
+        "evidence": {
+          "seconds": 1.217659624999996,
+          "peak_rss_bytes": 278626304
+        }
+      }
+    },
+    {
+      "case": "special-floats",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "06ccb2d111902d4ec1dcd80d8d0e444a86fa524e126b6084a1a2927ae512e62e",
+      "status": "passed",
+      "rows": 1024,
+      "actual_bytes": 1299,
+      "predicted_bytes": 1299,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 1299,
+      "oracle_candidates": 72,
+      "regret": 0.0,
+      "baselines": {
+        "source": 868,
+        "library_defaults": 1549,
+        "fixed": 1428
+      },
+      "savings": {
+        "source": -0.4965437788018433,
+        "library_defaults": 0.16139444803098774,
+        "fixed": 0.09033613445378151
+      },
+      "best_measured_bytes": 1299,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": false,
+      "warnings": [
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.3731256659999929,
+          "peak_rss_bytes": 216301568
+        },
+        "convert": {
+          "seconds": 0.9428000000000054,
+          "peak_rss_bytes": 183320576
+        },
+        "verify": {
+          "seconds": 0.9462053329999947,
+          "peak_rss_bytes": 190005248
+        },
+        "evidence": {
+          "seconds": 1.9774307089999894,
+          "peak_rss_bytes": 242335744
+        }
+      }
+    },
+    {
+      "case": "special-floats",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "06ccb2d111902d4ec1dcd80d8d0e444a86fa524e126b6084a1a2927ae512e62e",
+      "status": "passed",
+      "rows": 1024,
+      "actual_bytes": 1057,
+      "predicted_bytes": 1057,
+      "prediction_error": 0.0,
+      "complete_sample": true,
+      "oracle_bytes": 1057,
+      "oracle_candidates": 24,
+      "regret": 0.0,
+      "baselines": {
+        "source": 868,
+        "library_defaults": 756,
+        "fixed": 850
+      },
+      "savings": {
+        "source": -0.21774193548387097,
+        "library_defaults": -0.39814814814814814,
+        "fixed": -0.24352941176470588
+      },
+      "best_measured_bytes": 756,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 1.435692000000003,
+          "peak_rss_bytes": 214368256
+        },
+        "convert": {
+          "seconds": 0.8275490000000048,
+          "peak_rss_bytes": 202489856
+        },
+        "verify": {
+          "seconds": 0.8380540829999887,
+          "peak_rss_bytes": 185204736
+        },
+        "evidence": {
+          "seconds": 1.1029001670000014,
+          "peak_rss_bytes": 222855168
+        }
+      }
+    },
+    {
+      "case": "large-periodic",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "40145d40280c615b75912d1f45ea4b3c5adcb82597ec047b0c81164d9af0073a",
+      "status": "passed",
+      "rows": 131072,
+      "actual_bytes": 33188,
+      "predicted_bytes": 32599,
+      "prediction_error": 0.017747378570567674,
+      "complete_sample": false,
+      "oracle_bytes": null,
+      "oracle_candidates": 0,
+      "regret": null,
+      "baselines": {
+        "source": 72990,
+        "library_defaults": 63791,
+        "fixed": 193035
+      },
+      "savings": {
+        "source": 0.5453075763803261,
+        "library_defaults": 0.4797385211079933,
+        "fixed": 0.8280726293159272
+      },
+      "best_measured_bytes": 33188,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": true,
+      "warnings": [
+        "payload-stratified-production-groups; no calibrated uncertainty interval",
+        "extrapolation-from-sampled-row-groups; no calibrated uncertainty interval",
+        "dictionary-evidence-limited-to-sampled-groups:text",
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 3.0076354159999994,
+          "peak_rss_bytes": 473956352
+        },
+        "convert": {
+          "seconds": 1.3293889170000028,
+          "peak_rss_bytes": 281247744
+        },
+        "verify": {
+          "seconds": 1.2144925829999949,
+          "peak_rss_bytes": 266240000
+        },
+        "evidence": {
+          "seconds": 2.142266915999997,
+          "peak_rss_bytes": 464191488
+        }
+      }
+    },
+    {
+      "case": "large-periodic",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "40145d40280c615b75912d1f45ea4b3c5adcb82597ec047b0c81164d9af0073a",
+      "status": "passed",
+      "rows": 131072,
+      "actual_bytes": 13526,
+      "predicted_bytes": 13154,
+      "prediction_error": 0.02750258760904924,
+      "complete_sample": false,
+      "oracle_bytes": null,
+      "oracle_candidates": 0,
+      "regret": null,
+      "baselines": {
+        "source": 72990,
+        "library_defaults": 15648,
+        "fixed": 24270
+      },
+      "savings": {
+        "source": 0.8146869434169064,
+        "library_defaults": 0.1356083844580777,
+        "fixed": 0.4426864441697569
+      },
+      "best_measured_bytes": 13526,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes",
+        "weighted-payload-strata; separate source windows; geometric prefixes share a source region and are not independent samples"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 6.108430124999998,
+          "peak_rss_bytes": 482131968
+        },
+        "convert": {
+          "seconds": 1.163564541999989,
+          "peak_rss_bytes": 270827520
+        },
+        "verify": {
+          "seconds": 1.1205315419999948,
+          "peak_rss_bytes": 262471680
+        },
+        "evidence": {
+          "seconds": 1.1057343749999973,
+          "peak_rss_bytes": 232964096
+        }
+      }
+    },
+    {
+      "case": "large-regimes",
+      "format": "parquet",
+      "source_format": "parquet",
+      "source_sha256": "d29684a94cce58949399e493823b7b0f8e73dddf9a6997438074b9b40fb0dbab",
+      "status": "passed",
+      "rows": 147456,
+      "actual_bytes": 1923978,
+      "predicted_bytes": 1911329,
+      "prediction_error": 0.006574399499370575,
+      "complete_sample": false,
+      "oracle_bytes": null,
+      "oracle_candidates": 0,
+      "regret": null,
+      "baselines": {
+        "source": 1661553,
+        "library_defaults": 5656289,
+        "fixed": 2840753
+      },
+      "savings": {
+        "source": -0.15793959025080753,
+        "library_defaults": 0.6598515387032028,
+        "fixed": 0.3227225316667799
+      },
+      "best_measured_bytes": 1923978,
+      "search_complete": true,
+      "full_configuration_search_complete": false,
+      "unreliable": true,
+      "warnings": [
+        "payload-stratified-production-groups; no calibrated uncertainty interval",
+        "extrapolation-from-sampled-row-groups; no calibrated uncertainty interval",
+        "heterogeneous-row-group-sizes:text",
+        "validation-size-error-above-20-percent",
+        "footer-model-samples-at-most-32-group-positions",
+        "production-rerank:layout-finalist-and-fixed-baseline; no global-optimum guarantee"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 3.185980416999996,
+          "peak_rss_bytes": 490995712
+        },
+        "convert": {
+          "seconds": 1.442673124999999,
+          "peak_rss_bytes": 358809600
+        },
+        "verify": {
+          "seconds": 1.3301071669999942,
+          "peak_rss_bytes": 376078336
+        },
+        "evidence": {
+          "seconds": 1.985326624999999,
+          "peak_rss_bytes": 439468032
+        }
+      }
+    },
+    {
+      "case": "large-regimes",
+      "format": "orc",
+      "source_format": "parquet",
+      "source_sha256": "d29684a94cce58949399e493823b7b0f8e73dddf9a6997438074b9b40fb0dbab",
+      "status": "passed",
+      "rows": 147456,
+      "actual_bytes": 1077498,
+      "predicted_bytes": 979243,
+      "prediction_error": 0.09118810429346505,
+      "complete_sample": false,
+      "oracle_bytes": null,
+      "oracle_candidates": 0,
+      "regret": null,
+      "baselines": {
+        "source": 1661553,
+        "library_defaults": 1195112,
+        "fixed": 1137364
+      },
+      "savings": {
+        "source": 0.35151150760764177,
+        "library_defaults": 0.09841253372068894,
+        "fixed": 0.052635743702104165
+      },
+      "best_measured_bytes": 1077498,
+      "search_complete": true,
+      "full_configuration_search_complete": true,
+      "unreliable": true,
+      "warnings": [
+        "minimum of declared candidates by probe estimate; no global optimum claim",
+        "ORC adapts encodings; stripe size is a soft target; no calibrated uncertainty interval",
+        "receipt uses a fixed high-entropy SHA-sized placeholder; compressed tail may differ by a few bytes",
+        "weighted-payload-strata; separate source windows; geometric prefixes share a source region and are not independent samples"
+      ],
+      "independent_round_trip": true,
+      "phases": {
+        "plan": {
+          "seconds": 5.924656958,
+          "peak_rss_bytes": 470024192
+        },
+        "convert": {
+          "seconds": 1.2752858340000017,
+          "peak_rss_bytes": 278036480
+        },
+        "verify": {
+          "seconds": 1.171869166999997,
+          "peak_rss_bytes": 304758784
+        },
+        "evidence": {
+          "seconds": 1.229950500000001,
+          "peak_rss_bytes": 257130496
+        }
+      }
+    }
+  ],
+  "expected_rejections": [
+    {
+      "case": "empty",
+      "format": "parquet",
+      "passed": true
+    },
+    {
+      "case": "empty",
+      "format": "orc",
+      "passed": true
+    },
+    {
+      "case": "nested",
+      "format": "parquet",
+      "passed": true
+    },
+    {
+      "case": "nested",
+      "format": "orc",
+      "passed": true
+    }
+  ],
+  "inputs": [
+    {
+      "case": "wine-white",
+      "sha256": "36236d4446dc90520785852c3411d27e7d5400c31b58b6a33472bfaa10810af5",
+      "rows": 4898,
+      "schema": "alcohol: double\ndensity: double",
+      "oracle": true
+    },
+    {
+      "case": "abalone",
+      "sha256": "3f9cc6d38f67c1b171538faf62e0aa44317d83ffd7f519ca5166092919bdabcc",
+      "rows": 4177,
+      "schema": "sex: string\nlength: double",
+      "oracle": true
+    },
+    {
+      "case": "null-constant",
+      "sha256": "2174e52e11efa67f718f6209937080932d874b0dba954bfc2b84a9e77f7ea4b4",
+      "rows": 2000,
+      "schema": "constant: int32\nempty: string",
+      "oracle": true
+    },
+    {
+      "case": "numeric-runs",
+      "sha256": "abc7325137c898dad711c1c55ed494c24b0b4bbb9be1fcb24a9641d948bbe885",
+      "rows": 3072,
+      "schema": "run: int32\nwalk: int64",
+      "oracle": true
+    },
+    {
+      "case": "uuid-prefix",
+      "sha256": "08a95b920097c4c25484cb41039053c33d7a887f03e23f5f16e1fdd98b2c3e87",
+      "rows": 1536,
+      "schema": "uuid: string\nprefix: string",
+      "oracle": true
+    },
+    {
+      "case": "decimal-time",
+      "sha256": "b0ae5b37e765425e13e520b8274b7ca797fea1038b22a53de52010f071938e53",
+      "rows": 4096,
+      "schema": "amount: decimal128(18, 4)\ntime: timestamp[us]",
+      "oracle": true
+    },
+    {
+      "case": "special-floats",
+      "sha256": "06ccb2d111902d4ec1dcd80d8d0e444a86fa524e126b6084a1a2927ae512e62e",
+      "rows": 1024,
+      "schema": "f: float\nd: double",
+      "oracle": true
+    },
+    {
+      "case": "large-periodic",
+      "sha256": "40145d40280c615b75912d1f45ea4b3c5adcb82597ec047b0c81164d9af0073a",
+      "rows": 131072,
+      "schema": "id: int32\ntext: string",
+      "oracle": false
+    },
+    {
+      "case": "large-regimes",
+      "sha256": "d29684a94cce58949399e493823b7b0f8e73dddf9a6997438074b9b40fb0dbab",
+      "rows": 147456,
+      "schema": "id: int32\ntext: string",
+      "oracle": false
+    }
+  ],
+  "limitations": "Small fixed held-out suite, not a population confidence statement; startup/OS cache included, no cold-I/O claim."
+}

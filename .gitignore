@@ -37,3 +37,48 @@ buildNumber.properties
 
 # IDE
 .vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Python tooling used by evaluation and corpus scripts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# OS metadata and editor backups
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
+
+# Local environment settings; keep distributable examples visible
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Manual CLI outputs in the repository root; test fixtures remain visible
+/*.parquet
+/*.orc
+/*.csv
+/*.csv.gz
+/plan.json
+/*-plan.json
+/oracle.json
+/matrix.json
+/summary.txt
+
+# Incomplete conversion staging directories
+.orcleader-*/

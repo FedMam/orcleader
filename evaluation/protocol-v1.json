@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "seed": 20261220,
+  "policy": "Freeze protocol and product before scoring; do not tune the product on these results. All attempted cases count, including failures.",
+  "prediction_median_limit": 0.10,
+  "prediction_p95_limit": 0.20,
+  "regret_median_limit": 0.05,
+  "regret_p95_limit": 0.10,
+  "percentile": "nearest-rank",
+  "heap_mib": 768,
+  "rss_limit_mib": 1536,
+  "phase_timeout_seconds": 180,
+  "oracle_timeout_seconds": 120,
+  "oracle_max_candidates": 1024,
+  "small_cases": ["wine-white", "abalone", "null-constant", "numeric-runs", "uuid-prefix", "decimal-time", "special-floats"],
+  "large_cases": ["large-periodic", "large-regimes"],
+  "selection": {
+    "wine-white": "all 4898 rows; alcohol and density columns, float64",
+    "abalone": "all 4177 rows; Sex as string and Length as float64",
+    "synthetic": "fresh seed; generator fixed before first evaluation; optional flat fields, two columns"
+  },
+  "baselines": {
+    "source": "original Parquet file, ZSTD, row_group_size=1024, format explicitly recorded",
+    "library_defaults": "Java ExampleParquetWriter / OrcFile.writerOptions defaults; only semantic schema/calendar and source user metadata supplied; no optimizer receipt",
+    "fixed_parquet": "PLAIN/SNAPPY, rowGroupRows=1024,pageBytes=4096,dictionaryBytes=4096; source user metadata, no optimizer receipt",
+    "fixed_orc": "ZSTD/SPEED/SPEED,dict=0.8,stripe=65536,block=4096,index=1000; source user metadata, no optimizer receipt"
+  },
+  "oracle": "small cases only: complete declared production candidate space, same schema, source metadata and current selected-plan SHA receipt; every candidate decoded; actual output compared to minimum. Large cases get no oracle regret.",
+  "sources": [
+    {"id":"wine","url":"https://archive.ics.uci.edu/static/public/186/wine+quality.zip","sha256":"3ed56667f4b828242bd732d7d1dd7f2861e54432239d7fa63877014cbb0304d4","citation":"Cortez et al. (2009), Wine Quality, UCI, doi:10.24432/C56S3T","license":"CC BY 4.0"},
+    {"id":"abalone","url":"https://archive.ics.uci.edu/static/public/1/abalone.zip","sha256":"755a6a67c5b266961a3f149ea13be2cfb6e6c727e48cee3c83bc0b4526210ee4","citation":"Nash et al. (1994), Abalone, UCI, doi:10.24432/C55C7W","license":"CC BY 4.0"}
+  ]
+}

@@ -1,7 +1,7 @@
 # orcleader
 
 Анализатор локальных CSV, Parquet и ORC и инструмент измерения вариантов записи.
-Реализованы этапы 1–5 [плана проекта](../docs/PLAN.md): эталон полных файлов
+Реализованы этапы 1–6 [плана проекта](../docs/PLAN.md): эталон полных файлов
 в конечном наборе кандидатов, воспроизводимые измерения, выборка с координатами
 и полный проход для кардинальности и роста словаря, прогноз Parquet/ORC
 и сохраняемые планы с объяснением выбора.
@@ -25,10 +25,12 @@ ORC использует общую файловую конфигурацию; �
 
 ## Сборка и запуск
 
-Нужны JDK 17+ и Maven. Проверено на JDK 27 и Maven 3.9.9 с целевой Java 17.
+Для сборки нужны JDK 17+ и Maven. Проверено на JDK 27 и Maven 3.9.9 с целевой Java 17.
 
 ```sh
-mvn test
+mvn package
+java -Xmx768m -jar target/orcleader-1.0-SNAPSHOT.jar --help
+bin/orcleader --help
 python3 scripts/run.py --help
 python3 scripts/run.py analyze --input ../orcleader-datasets/synthetic/regression/timestamps_supported.orc --full-scan
 python3 scripts/run.py oracle --input ../orcleader-datasets/synthetic/regression/timestamps_supported.parquet --out target/oracle.json
@@ -41,7 +43,12 @@ python3 scripts/run.py convert --plan target/orc-plan.json --out target/converte
 python3 scripts/run.py verify --plan target/orc-plan.json --file target/converted.orc --json
 ```
 
-`run.py` использует classpath, созданный Surefire при `mvn test`, и запускает JVM
+Упакованное приложение (`java -jar`, `bin/orcleader`) использует `target/lib`
+и не зависит от тестовых отчётов. Для переносимого ZIP выполните
+`python3 scripts/dist.py`; сохраните lib рядом с JAR. Инструкция архива:
+[локальный запуск](docs/DISTRIBUTION.md).
+
+Прежний `run.py` использует classpath, созданный Surefire при `mvn test`, и запускает JVM
 с `-Xmx768m`. Если зависимости или проект перемещены, сначала повторите `mvn test`.
 Сам CLI не устанавливает максимальную память JVM. Python нужен только скриптам запуска
 и проверок; основной код написан на Java.
@@ -98,3 +105,27 @@ NULL, словарный fallback, несколько групп и stripe, не
 [протоколе этапа 4](docs/STAGE-4.md). Существующие выходные файлы не заменяются.
 Выходной ORC, его поиск и ограничения межформатных преобразований описаны в
 [протоколе этапа 5](docs/STAGE-5.md).
+
+## Оценка и выпуск MVP
+
+Новые отложенные данные и заранее закреплённые пороги описаны в
+[этапе 6](docs/STAGE-6.md); исходные метрики — в
+[evaluation/results-v1.json](evaluation/results-v1.json).
+Все 18 сочетаний проходят сохранность и пороги: медиана/P95 ошибки
+Parquet 0%/1,77%, ORC 0,048%/9,12%. Regret измеряется только на семи
+полностью перебранных малых входах на формат; P95 0,36% и 0%.
+
+Размер сравнивается с исходным Parquet, library defaults и фиксированными
+конфигурациями. ORC проигрывает defaults на 7/9 входов; на двух больших
+выигрывает 13,56% и 9,84%. Результаты не скрывают накладные расходы receipt
+и ограниченность пространства кандидатов.
+
+```sh
+python -m unittest discover -s scripts -p 'test_*.py'
+# Python с numpy==2.0.2 и pyarrow==21.0.0:
+python scripts/evaluate_release.py --out target/new-stage6-run
+```
+
+В GitHub Actions настроены регрессии Java 17/21 и полная отложенная оценка
+с сохранением артефактов. Локальный запуск проверен; remote CI начнётся только
+после последующего push. Текущая работа не публикует релиз.

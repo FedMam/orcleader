@@ -1,0 +1,48 @@
+name: MVP checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        java: ['17', '21']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --only-binary=:all: numpy==2.0.2 pyarrow==21.0.0
+      - run: mvn --batch-mode verify
+      - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - run: java -Xmx768m -jar target/orcleader-1.0-SNAPSHOT.jar --help
+      - run: python scripts/dist.py
+      - run: python scripts/check_distribution.py
+  release-evaluation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --only-binary=:all: numpy==2.0.2 pyarrow==21.0.0
+      - run: mvn --batch-mode verify
+      - run: python scripts/evaluate_release.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-evaluation
+          path: target/stage6

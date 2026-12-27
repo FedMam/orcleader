@@ -32,7 +32,7 @@ def fixture(root, class_bytes=None):
     (target / MANIFEST).write_text(f'format=1\nsource.sha256={source}\njar.name={jar.name}\njar.sha256={digest(jar)}\nlibrary.{library.name}={digest(library)}\n')
     (root / 'bin').mkdir(); shutil.copyfile(ROOT / 'bin/orcleader', root / 'bin/orcleader')
     (root / 'docs').mkdir(); (root / 'docs/DISTRIBUTION.md').write_text('Fixture')
-    (root / 'evaluation').mkdir()
+    (root / 'evaluation').mkdir(); (root / 'evaluation/requirements.txt').write_text('')
     return jar, library
 
 
@@ -97,6 +97,7 @@ class BuildInventoryTest(unittest.TestCase):
             libs = [n for n in packed.namelist() if n.startswith('orcleader/lib/')]
             self.assertEqual(['orcleader/lib/codec-1.jar'], libs)
             self.assertIn('orcleader/' + MANIFEST, packed.namelist())
+            self.assertIn('orcleader/evaluation/requirements.txt', packed.namelist())
 
     def test_classpath_unfolding_and_escaping(self):
         self.assertEqual(['lib/a.jar', 'lib/b.jar'], manifest_classpath('Class-Path: lib/a.jar\r\n  lib/b.jar\r\n\r\n'))
@@ -106,6 +107,19 @@ class BuildInventoryTest(unittest.TestCase):
 
 
 class DistributionResultsTest(unittest.TestCase):
+    def test_broken_packaged_documentation_fails_before_java(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name); fixture(root)
+            (root / 'docs/DISTRIBUTION.md').write_text('[Missing report](missing.md)')
+            create(root)
+            with patch('check_distribution.subprocess.run') as run:
+                with self.assertRaisesRegex(RuntimeError, 'Packaged documentation links failed'):
+                    check(root)
+                run.assert_not_called()
+            report = json.loads((root / 'target/distribution-check.json').read_text())
+            self.assertEqual('failed', report['status'])
+            self.assertIn('missing.md', report['reason'])
+
     def test_noop_jar_fails_even_with_valid_provenance(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name); classes = root / 'classes'; classes.mkdir()

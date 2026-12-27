@@ -1,0 +1,3 @@
+# Evaluation/CI only; the packaged application does not need Python packages.
+numpy==2.0.2
+pyarrow==21.0.0

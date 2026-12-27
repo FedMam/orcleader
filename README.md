@@ -1,7 +1,7 @@
 # orcleader
 
 Анализатор локальных CSV, Parquet и ORC и инструмент измерения вариантов записи.
-Реализованы этапы 1–6 [плана проекта](../docs/PLAN.md): эталон полных файлов
+Реализованы этапы 1–6 [плана проекта](docs/PLAN.md): эталон полных файлов
 в конечном наборе кандидатов, воспроизводимые измерения, выборка с координатами
 и полный проход для кардинальности и роста словаря, прогноз Parquet/ORC
 и сохраняемые планы с объяснением выбора.
@@ -20,8 +20,7 @@ ORC использует общую файловую конфигурацию; �
 Для точного прогноза схемы CSV задайте `--csv-schema` уже в `plan`.
 Финалисты Parquet и их baseline дополнительно сравниваются по производственному
 прогнозу до фиксации выбора. `verify` проверяет encoding по заголовкам страниц.
-Подробности: [улучшения точности](docs/FORECAST-ACCURACY.md),
-[исправления ревью и результаты проверок](docs/REVIEW-FIXES.md).
+Подробности: [улучшения точности](docs/FORECAST-ACCURACY.md).
 
 ## Сборка и запуск
 
@@ -32,6 +31,13 @@ mvn package
 java -Xmx768m -jar target/orcleader-1.0-SNAPSHOT.jar --help
 bin/orcleader --help
 python3 scripts/run.py --help
+```
+
+Следующие примеры используют отдельно подготовленный соседний корпус
+`orcleader-datasets`; для своего файла замените `--input`. Для сборки, unit-тестов
+и оценки v1 этот корпус не требуется.
+
+```sh
 python3 scripts/run.py analyze --input ../orcleader-datasets/synthetic/regression/timestamps_supported.orc --full-scan
 python3 scripts/run.py oracle --input ../orcleader-datasets/synthetic/regression/timestamps_supported.parquet --out target/oracle.json
 python3 scripts/run.py plan --input ../orcleader-datasets/synthetic/regression/monotonic.parquet --out target/plan.json
@@ -121,17 +127,20 @@ Parquet 0%/1,77%, ORC 0,048%/9,12%. Regret измеряется только н�
 и ограниченность пространства кандидатов.
 
 ```sh
+python -m pip install --only-binary=:all: -r evaluation/requirements.txt
+python scripts/check_docs.py
 python -m unittest discover -s scripts -p 'test_*.py'
-# Python с numpy==2.0.2 и pyarrow==21.0.0:
 python scripts/evaluate_release.py --out target/new-stage6-run
 ```
 
-В GitHub Actions настроены регрессии Java 17/21 и полная отложенная оценка
-с сохранением артефактов. Локальный запуск проверен; remote CI начнётся только
-после последующего push. Текущая работа не публикует релиз.
+В GitHub Actions настроены проверка workflow/документации, регрессии Java 17/21
+и повторная оценка v1 с сохранением артефактов. Запуск для ac44fc5 завершился
+до старта jobs из-за YAML в pip-команде. Исправленный workflow проверен
+локально; новый успешный удалённый запуск ещё предстоит подтвердить.
+Состав jobs и команды: [CI](docs/CI.md).
 
 После ревью этапа 6 сборка содержит source stamp и `runtime-manifest.properties`.
 Оценщик отклоняет непересобранные исходники и изменённые библиотеки; упаковка
 проверяет точный runtime-состав. Проверка ZIP читает реальные планы, отчёты
-и значения файлов. Текущий Python-suite: 38 тестов. Подробности:
-[исправления ревью этапа 6](docs/STAGE-6-REVIEW-FIXES.md).
+и значения файлов. Текущий Python-suite: 46 тестов. Подробности:
+[сборка и проверки этапа 6](docs/STAGE-6.md).

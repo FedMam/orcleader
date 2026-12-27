@@ -7,6 +7,7 @@ import sys
 import tempfile
 import zipfile
 from build_artifacts import capture, digest, unchanged
+from check_docs import check as check_docs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,6 +40,9 @@ def check(root=ROOT):
             folder = Path(name)
             with zipfile.ZipFile(archive) as packed:
                 packed.extractall(folder)
+            documentation_issues = check_docs(folder / 'orcleader')
+            if documentation_issues:
+                raise RuntimeError('Packaged documentation links failed: ' + '; '.join(documentation_issues))
             build = capture(folder / 'orcleader')
             java = ['java', '-Xmx768m', '-jar', str(build.jar)]
 

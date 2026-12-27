@@ -16,6 +16,7 @@ def create(root=ROOT):
     files += [(root / 'bin/orcleader', 'bin/orcleader'), (root / 'docs/DISTRIBUTION.md', 'README.md')]
     files += [(p, 'docs/' + p.name) for p in sorted((root / 'docs').glob('*.md'))]
     files += [(p, 'evaluation/' + p.name) for p in sorted((root / 'evaluation').glob('*.json'))]
+    files.append((root / 'evaluation/requirements.txt', 'evaluation/requirements.txt'))
     try:
         with zipfile.ZipFile(staging, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
             for path, name in files:

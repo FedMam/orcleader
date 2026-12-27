@@ -123,7 +123,7 @@ MVP; наличие нулевого regret внутри своего прост
 планировщик Parquet по-прежнему не заявляет (9/9), ORC перебрал своё пространство
 (9/9). Эти признаки отделены от полноты внешнего oracle.
 
-Повторно проходят и прежние регрессии: 170 Java-тестов, 19 Python-проверок,
+Повторно проходят и прежние регрессии: 170 Java-тестов, 38 Python-проверок,
 24 Parquet, 25 ORC и 73 full-scan на корпусе разработки. Пороги этих проверок
 не ослаблялись. Исходный корпус не используется вместо новой отложенной оценки.
 `scripts/check_distribution.py` переносит ZIP в отдельную папку с пробелами
@@ -136,18 +136,20 @@ PyArrow 21.0.0. Полный fingerprint среды находится в result
 ## CI и запуск
 
 В `.github/workflows/ci.yml` настроены unit/regression suites на Java 17 и 21,
-Python quality gates, проверка запуска JAR и отдельная отложенная оценка на Java 17.
+Python quality gates, проверка workflow/документации и запуска JAR и отдельная отложенная оценка на Java 17.
 При неуспехе сохраняются артефакты оценки. Maven dependencies/plugins имеют
-явные версии; Python: NumPy 2.0.2 и PyArrow 21.0.0. Удалённый CI не запускался:
-для этого нужен последующий push; локально выполнены сборка и соответствующие
-проверки. Не подменять настроенный workflow утверждением об успешном remote run.
+явные версии; Python: NumPy 2.0.2 и PyArrow 21.0.0. Запуск GitHub Actions для ac44fc5 завершился до старта jobs из-за YAML
+pip-команды. Исправленный workflow проверяется локально; успешный повторный
+удалённый запуск ещё предстоит подтвердить. Диагностика и команды:
+[CI.md](CI.md). Локальное выполнение не заменяет успешный remote run.
 
 ```sh
+python -m pip install --only-binary=:all: -r evaluation/requirements.txt
 mvn --batch-mode verify
+python scripts/check_docs.py
 python -m unittest discover -s scripts -p 'test_*.py'
 java -Xmx768m -jar target/orcleader-1.0-SNAPSHOT.jar --help
 bin/orcleader --help
-# Отдельное окружение с закреплёнными Arrow/NumPy:
 python scripts/evaluate_release.py --out target/new-stage6-run
 python scripts/dist.py
 python scripts/check_distribution.py
@@ -166,13 +168,23 @@ macOS `/usr/bin/time -l` и Linux `/usr/bin/time -v`.
 Подробная инструкция для архива: [DISTRIBUTION.md](DISTRIBUTION.md).
 
 
-## Исправления последующего ревью
+## Сборка и проверки после ревью
 
-Проверка этапа 6 выявила проблемы атрибуции бинарника, проверки содержимого ZIP
-и его runtime-состава. Они исправлены вместе с отрицательными тестами RSS.
-Текущая проверка: 170 Java- и 38 Python-тестов. Maven package/verify создаёт
-source stamp в JAR и runtime-manifest.properties; оценка и упаковка требуют
-согласованную сборку. ZIP включает этот манифест. Подробности и повторные метрики:
-[STAGE-6-REVIEW-FIXES.md](STAGE-6-REVIEW-FIXES.md),
-[review-fixes-results.json](../evaluation/review-fixes-results.json).
-Первоначальные результаты v1 выше сохранены как история оценки.
+`src/build-tools/BuildManifest.java` записывает source fingerprint в JAR и
+создаёт runtime-manifest.properties с хешами приложения и библиотек.
+Оценка сверяет текущие исходники, исполняемые артефакты и их неизменность;
+непересобранные исходники отвергаются до измерений.
+
+Упаковка проверяет точный runtime-состав. Обычная Maven-сборка удаляет лишние
+JAR из target/lib. Проверка ZIP читает реальные планы и JSON-отчёты, сверяет
+размеры/хеши результатов и независимо читает CSV-токены через Arrow.
+Отрицательные тесты покрывают no-op JAR, пропавшие планы, неверные JSON,
+замену библиотек, превышение RSS и timeout. Базовый Python-suite после этих
+исправлений содержал 38 тестов. Вместе с проверками документации текущий suite
+содержит 46 тестов.
+
+Первоначальные результаты v1 выше и
+[results-v1.json](../evaluation/results-v1.json) сохранены как история оценки.
+Повторные сырые отчёты создаются в указанном `--out` внутри target;
+они относятся к fingerprint конкретной сборки и не являются новой отложенной
+оценкой.

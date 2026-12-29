@@ -47,7 +47,7 @@ class OrcConversionTest {
     }
     @Test void fullSampleExhaustiveSearchMeasuresAllJointConfigurations() throws Exception {
         Path saved = plan(source(128)); var p = OrcPlanIO.read(saved);
-        assertTrue(p.searchComplete()); assertEquals(24, p.trials().size()); assertTrue(p.sampling().completeInput());
+        assertTrue(p.searchComplete()); assertEquals(48, p.trials().size()); assertTrue(p.sampling().completeInput());
         assertEquals(p.selected().probeBytes(), p.selected().predictedBytes());
         assertTrue(OrcPlanIO.explain(p).contains("one file-wide"));
         assertEquals(p, OrcPlanIO.read(saved));
@@ -83,7 +83,9 @@ class OrcConversionTest {
         Path input = source(128), saved = plan(input);
         var changed = temp.resolve("changed.parquet"); Files.copy(input, changed); Files.write(changed, new byte[]{1}, StandardOpenOption.APPEND);
         assertThrows(IOException.class, () -> OrcConversion.convert(saved, changed, temp.resolve("a.orc"), ConversionOptions.defaults()));
-        String json = Files.readString(saved); Files.writeString(saved, json.replace("\"orc\" : \"2.3.1\"", "\"orc\" : \"0\""));
+        var json = org.graphtreeheap.orcleader.plan.PlanIO.readJson(saved);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) json.path("versions")).put("orc", "0");
+        Files.writeString(saved, json.toString());
         assertTrue(assertThrows(IOException.class, () -> OrcConversion.convert(saved, null, temp.resolve("b.orc"), ConversionOptions.defaults())).getMessage().contains("version")); clean();
     }
     @Test void verifiesValuesEvenWithCorrectSchemaAndReceipt() throws Exception {

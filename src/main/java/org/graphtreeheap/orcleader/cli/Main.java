@@ -67,6 +67,7 @@ public final class Main {
             case "matrix" -> runMatrix(args);
             case "oracle" -> runOracle(args);
             case "plan" -> runPlan(args);
+            case "normalize-orc" -> NormalizationCli.run(args);
             case "explain" -> runExplain(args);
             case "analyze" -> runAnalyze(args);
             default -> {
@@ -428,12 +429,13 @@ public final class Main {
                   orcleader explain --plan <plan.json>
                   orcleader convert --plan <plan.json> --out <new.parquet|new.orc> [options]
                   orcleader verify  --plan <plan.json> --file <result.parquet|result.orc> [options]
+                  orcleader normalize-orc --input <source.orc> --out <new.orc> [options]
                   Use convert --help or verify --help for conversion options.
 
                 plan — Parquet column search / ORC file-wide configuration search:
                       --format <format>       parquet (default), orc
                       --csv-schema <json>     production schema for CSV output forecasts
-                      --sample-rows <n>       default 16384 (Parquet), 65536 (ORC)
+                      --sample-rows <n>       default 65536; reduced to fit the sample byte budget
                       --windows <n>           default 4
                       --max-sample-bytes <n>  sample payload cap (default 67108864)
                       --max-candidates <n>    alternative evaluations (default 256)
@@ -443,7 +445,7 @@ public final class Main {
                       --oracle <file>         Parquet: compare with a matching stage-1 oracle report
                       --temp-dir <dir>        scratch directory (default target/plan-tmp)
                       Baseline and final multi-column validation always run.
-                      Parquet: UNCOMPRESSED,SNAPPY. ORC: NONE,ZSTD; 24 file-wide configurations.
+                      Parquet: UNCOMPRESSED,SNAPPY,ZSTD(3). ORC: NONE,ZSTD; 48 file-wide configurations.
                       ORC strategies, dictionary thresholds, stripe/block/index settings are persisted.
                       Incomplete search returns a verified configuration with explicit flags.
 

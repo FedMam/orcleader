@@ -99,6 +99,10 @@ public final class Column {
         return bytes;
     }
 
+    public long rowPayloadBytes(int row) {
+        return 16L + (type.isByteArray() && !isNull(row) ? 24L + bytesValue(row).length : 0L);
+    }
+
     private static void requireKind(ColumnType type, ColumnType.Kind... allowed) {
         for (ColumnType.Kind kind : allowed) {
             if (type.kind() == kind) {

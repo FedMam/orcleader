@@ -21,8 +21,9 @@ public record PlannerConfig(SampleSpec sample, long maxSampleBytes, List<Parquet
         }
     }
     public static PlannerConfig defaults(Path temp) {
-        return new PlannerConfig(new SampleSpec(16384, 4), 64L * 1024 * 1024, ParquetLayout.defaults(),
-                List.of(new CodecSpec(CompressionCodecName.UNCOMPRESSED, -1), new CodecSpec(CompressionCodecName.SNAPPY, -1)),
+        return new PlannerConfig(new SampleSpec(65536, 4), 64L * 1024 * 1024, ParquetLayout.defaults(),
+                List.of(new CodecSpec(CompressionCodecName.UNCOMPRESSED, -1), new CodecSpec(CompressionCodecName.SNAPPY, -1),
+                        new CodecSpec(CompressionCodecName.ZSTD, 3)),
                 4, 256, 120000, false, null, temp);
     }
 }

@@ -21,7 +21,7 @@ def create(root=ROOT):
         with zipfile.ZipFile(staging, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
             for path, name in files:
                 if name == 'README.md':
-                    archive.writestr('orcleader/' + name, path.read_text().replace('](STAGE-', '](docs/STAGE-'))
+                    archive.writestr('orcleader/' + name, path.read_text().replace('](USAGE.md)', '](docs/USAGE.md)').replace('](RESULTS.md)', '](docs/RESULTS.md)'))
                 else:
                     archive.write(path, 'orcleader/' + name)
         unchanged(build, root)

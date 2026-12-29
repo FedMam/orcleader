@@ -8,6 +8,9 @@ import java.util.function.ToLongFunction;
 final class OrcStripeModel {
     private OrcStripeModel() { }
     static OrcPlan.Estimate estimate(List<OrcPlan.Probe> probes, List<OrcPlan.Region> regions, long sourceRows) throws IOException {
+        return estimate(probes, regions, sourceRows, Long.MAX_VALUE);
+    }
+    static OrcPlan.Estimate estimate(List<OrcPlan.Probe> probes, List<OrcPlan.Region> regions, long sourceRows, long stripeRowCap) throws IOException {
         double data = 0, index = 0, dataFixed = 0, indexFixed = 0, stripeCount = 0, footerMean = 0, tailMean = 0, tailGrowth = 0, observedStripes = 0;
         for (int r = 0; r < regions.size(); r++) {
             int region = r; var series = probes.stream().filter(p -> p.region() == region).toList();
@@ -28,7 +31,7 @@ final class OrcStripeModel {
                 dataFixed += weight * Math.max(0, last.dataBytes() - d * last.rows());
                 indexFixed += weight * Math.max(0, last.indexBytes() - i * last.rows());
                 // No boundary observed: do not multiply one artificially closed stripe per short window.
-                stripeCount += weight;
+                stripeCount += Math.max(weight, (double) represented / stripeRowCap);
             }
             footerMean += weight * last.stripeFooterBytes() / last.stripes().size();
             tailMean += weight * last.tailBytes(); tailGrowth += weight * last.tailBytesPerStripe();

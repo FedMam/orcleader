@@ -59,7 +59,7 @@ public class EvaluationDriver {
             if (full) for (var candidate : plan.candidateSpace()) {
                 if (!canMeasure()) break;
                 trial(root.resolve("candidate.orc"), table, candidate.label(), () -> writeOrc(root.resolve("candidate.orc"), table, schema,
-                        candidate, OrcConversion.metadata(schema, plan, sha, candidate)));
+                        candidate, OrcConversion.metadata(schema, plan, sha, candidate), plan.stripeRowCap()));
             }
         }
         for (Path file : List.of(fixed, defaults)) check(file, table);
@@ -119,6 +119,9 @@ public class EvaluationDriver {
         }
     }
     private static void writeOrc(Path file, Table table, OrcConversionSchema schema, OrcConfiguration choice, Map<String, byte[]> metadata) throws Exception {
-        try (var writer = new OrcStream(file, schema.schema(), choice, metadata)) { writer.accept(table); }
+        writeOrc(file, table, schema, choice, metadata, Long.MAX_VALUE);
+    }
+    private static void writeOrc(Path file, Table table, OrcConversionSchema schema, OrcConfiguration choice, Map<String, byte[]> metadata, long stripeRowCap) throws Exception {
+        try (var writer = new OrcStream(file, schema.schema(), choice, metadata, Integer.MAX_VALUE, 4L << 20, 64L << 20, stripeRowCap)) { writer.accept(table); }
     }
 }

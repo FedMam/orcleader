@@ -8,6 +8,8 @@ public final class PlanExplanation {
     public static String render(ParquetPlan plan) {
         var choice = plan.selected();
         StringBuilder text = new StringBuilder("Parquet plan v" + plan.schemaVersion() + " (" + plan.modelVersion() + ")\n");
+        text.append("applicability: ").append(plan.applicability().status()).append('\n');
+        text.append("compressed source comparison: ").append(plan.sourceComparison()).append('\n');
         text.append("source: ").append(plan.source().path()).append('\n');
         text.append("source rows: ").append(plan.source().rows()).append("; sampled rows: ").append(plan.sampling().sampledRows())
                 .append("; complete input sampled: ").append(plan.sampling().completeInput()).append('\n');
@@ -53,6 +55,8 @@ public final class PlanExplanation {
                     .append("; oracle minimum: ").append(oracle.oracleBytes()).append("; regret: ").append(oracle.regret()).append('\n');
         }
         if (plan.outputForecast() != null) text.append("output forecast: ").append(plan.outputForecast().status()).append("; ").append(plan.outputForecast().totalBytes()).append(" bytes; ").append(plan.outputForecast().scope()).append("\n");
+        if (plan.outputForecast() != null) text.append("independent checks: ").append(plan.outputForecast().checks().size()).append("; maximum local rate error: ")
+                .append(plan.outputForecast().checks().stream().mapToDouble(ForecastCheck::relativeError).max().orElse(0)).append("; not a confidence interval\n");
         return text.toString();
     }
 }

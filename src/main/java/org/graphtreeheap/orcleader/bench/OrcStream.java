@@ -22,6 +22,7 @@ public final class OrcStream implements AutoCloseable {
     private long pendingBytes;
     private final long maxBatchBytes;
     private final long maxWriterBytes;
+    private final int batchRows;
     public OrcStream(Path path, TypeDescription schema, OrcConfiguration choice, Map<String, byte[]> metadata) throws IOException {
         this(path, schema, choice, metadata, Integer.MAX_VALUE);
     }
@@ -32,10 +33,19 @@ public final class OrcStream implements AutoCloseable {
         this(path, schema, choice, metadata, maxColumnChunks, maxBatchBytes, 64L << 20);
     }
     public OrcStream(Path path, TypeDescription schema, OrcConfiguration choice, Map<String, byte[]> metadata, int maxColumnChunks, long maxBatchBytes, long maxWriterBytes) throws IOException {
+        this(path, schema, choice, metadata, maxColumnChunks, maxBatchBytes, maxWriterBytes, Long.MAX_VALUE);
+    }
+    public OrcStream(Path path, TypeDescription schema, OrcConfiguration choice, Map<String, byte[]> metadata, int maxColumnChunks, long maxBatchBytes, long maxWriterBytes, long maxStripeRows) throws IOException {
         this.schema = schema; this.maxBatchBytes = maxBatchBytes; this.maxWriterBytes = maxWriterBytes;
+        if (maxStripeRows < 1) throw new IllegalArgumentException("invalid stripe row cap");
+        batchRows = (int) Math.min(1024, maxStripeRows);
         if (choice.stripeBytes() > maxWriterBytes || (long) schema.getChildren().size() * choice.compressionBlockBytes() > maxWriterBytes) throw new IOException("ORC minimum writer buffers exceed byte limit");
         if (schema.getChildren().isEmpty() || maxColumnChunks < schema.getChildren().size()) throw new IOException("ORC column cardinality limit exceeded");
         var conf = new Configuration();
+        if (maxStripeRows != Long.MAX_VALUE) {
+            OrcConf.STRIPE_ROW_COUNT.setLong(conf, maxStripeRows);
+            OrcConf.ROWS_BETWEEN_CHECKS.setLong(conf, 1);
+        }
         OrcConf.COMPRESSION_STRATEGY.setString(conf, choice.compressionStrategy().name());
         OrcConf.DICTIONARY_KEY_SIZE_THRESHOLD.setDouble(conf, choice.dictionaryThreshold());
         var options = OrcFile.writerOptions(conf).setSchema(schema).useUTCTimestamp(true).setProlepticGregorian(true)
@@ -62,7 +72,7 @@ public final class OrcStream implements AutoCloseable {
     }
     public void accept(Table table) throws IOException {
         if (batch == null) {
-            batch = schema.createRowBatch(1024);
+            batch = schema.createRowBatch(batchRows);
             for (int c = 0; c < table.columns().size(); c++) {
                 var column = table.columns().get(c);
                 batch.cols[c] = column.type().kind() == org.graphtreeheap.orcleader.table.ColumnType.Kind.DATE
@@ -73,8 +83,8 @@ public final class OrcStream implements AutoCloseable {
             batch.reset();
         }
         for (int row = 0; row < table.rowCount(); row++) {
-            long rowBytes = 16L * table.columns().size();
-            for (var column : table.columns()) if (!column.isNull(row) && column.type().isByteArray()) rowBytes = Math.addExact(rowBytes, 24L + column.bytesValue(row).length);
+            long rowBytes = 0;
+            for (var column : table.columns()) rowBytes = Math.addExact(rowBytes, column.rowPayloadBytes(row));
             if (rowBytes > maxBatchBytes - 64L * table.columns().size()) throw new IOException("ORC row exceeds writer batch budget");
             if (batch.size == batch.getMaxSize() || rowBytes > maxBatchBytes - 64L * table.columns().size() - pendingBytes) flush();
             for (int c = 0; c < table.columns().size(); c++) OrcColumnWriter.fill(table.columns().get(c), batch.cols[c], row, 1, batch.size);

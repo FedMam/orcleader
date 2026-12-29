@@ -96,6 +96,7 @@ class ForecastAccuracyTest {
     @Test void legacyParquetPlansRemainReadableWithoutTheOptionalForecast() throws Exception {
         Path input = sourceWithMetadata(), saved = temp.resolve("old.json"); var p = new ParquetPlanner(config(1024, 4)).run(input, null);
         var json = PlanIO.json().valueToTree(p); ((com.fasterxml.jackson.databind.node.ObjectNode) json).remove("outputForecast"); Files.writeString(saved, json.toString());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) json).put("modelVersion", "row-group-probes-v2"); Files.writeString(saved, json.toString());
         assertNull(PlanIO.read(saved).outputForecast());
     }
     @Test void legacyOrcPlansRemainReadableWithoutProbeDiagnostics() throws Exception {
@@ -109,6 +110,18 @@ class ForecastAccuracyTest {
         var p = new OrcPlanner(config(1024, 4)).run(input); var json = PlanIO.json().valueToTree(p);
         ((com.fasterxml.jackson.databind.node.ObjectNode) json.path("trials").get(0).path("probes").get(0)).put("dataBytes", 0);
         Path saved = temp.resolve("bad.json"); Files.writeString(saved, json.toString()); assertThrows(java.io.IOException.class, () -> OrcPlanIO.read(saved));
+    }
+
+    @Test void legacyStripeV2PlansStillValidateTheirProbeEvidence() throws Exception {
+        Path input = temp.resolve("v2.parquet"); writeIntegers(input, new MessageType("original", Types.optional(PrimitiveType.PrimitiveTypeName.INT32).named("id")), false);
+        var plan = new OrcPlanner(config(1024, 4)).run(input);
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) PlanIO.json().valueToTree(plan);
+        json.put("modelVersion", "orc-stripe-probes-v2"); ((com.fasterxml.jackson.databind.node.ObjectNode) json.path("evidence")).remove("checks");
+        Path saved = temp.resolve("v2.json"); Files.writeString(saved, json.toString());
+        assertEquals("orc-stripe-probes-v2", OrcPlanIO.read(saved).modelVersion());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) json.path("trials").get(0).path("probes").get(0)).put("dataBytes", 0);
+        Files.writeString(saved, json.toString());
+        assertThrows(java.io.IOException.class, () -> OrcPlanIO.read(saved));
     }
     @Test void longerCalibrationReplacesTheArtificialOneStripeAssumption() throws Exception {
         var probes = new ArrayList<OrcPlan.Probe>(); var regions = new ArrayList<OrcPlan.Region>();

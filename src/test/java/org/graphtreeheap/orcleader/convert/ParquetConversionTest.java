@@ -113,7 +113,7 @@ class ParquetConversionTest {
         var limited = new ConversionOptions(65536, 128L << 20, 16384, schema);
         assertTrue(assertThrows(IOException.class, () -> ParquetConversion.convert(saved, null, out, limited)).getMessage().contains("row group"));
         assertFalse(Files.exists(out)); noPrivateFiles();
-        Path input = source(10000); final Path budgetPlan = plan(input);
+        Path input = source(50000); final Path budgetPlan = plan(input);
         assertThrows(IOException.class, () -> ParquetConversion.convert(budgetPlan, null, out, new ConversionOptions(64L << 20, 128L << 20, 1, null)));
         assertFalse(Files.exists(out));
     }

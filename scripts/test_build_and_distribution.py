@@ -99,6 +99,14 @@ class BuildInventoryTest(unittest.TestCase):
             self.assertIn('orcleader/' + MANIFEST, packed.namelist())
             self.assertIn('orcleader/evaluation/requirements.txt', packed.namelist())
 
+    def test_archive_readme_links_resolve_after_documentation_consolidation(self):
+        (self.root / 'docs/DISTRIBUTION.md').write_text('[Usage](USAGE.md) [Results](RESULTS.md)')
+        for name in ('USAGE.md', 'RESULTS.md'):
+            (self.root / 'docs' / name).write_text(name)
+        with zipfile.ZipFile(create(self.root)) as packed:
+            self.assertEqual('[Usage](docs/USAGE.md) [Results](docs/RESULTS.md)',
+                             packed.read('orcleader/README.md').decode())
+
     def test_classpath_unfolding_and_escaping(self):
         self.assertEqual(['lib/a.jar', 'lib/b.jar'], manifest_classpath('Class-Path: lib/a.jar\r\n  lib/b.jar\r\n\r\n'))
         for path in ('../outside.jar', 'lib/../outside.jar', 'lib/a.jar lib/a.jar'):

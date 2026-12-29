@@ -66,7 +66,9 @@ class ReviewRegressionTest {
             }
         }
         Path orc = temp.resolve("shrinking.orc");
-        try (var writer = new OrcStream(orc, TypeDescription.fromString("struct<b:binary>"), OrcConfiguration.defaults().get(6), Map.of())) {
+        var directZstd = OrcConfiguration.defaults().stream().filter(c -> c.codec() == CompressionKind.ZSTD && c.stripeBytes() == 65536
+                && c.dictionaryThreshold() == 0 && c.encodingStrategy() == OrcFile.EncodingStrategy.SPEED).findFirst().orElseThrow();
+        try (var writer = new OrcStream(orc, TypeDescription.fromString("struct<b:binary>"), directZstd, Map.of())) {
             ParquetTableReader.scan(input, List.of(), 128L << 20, 4L << 20, writer::accept);
         }
         for (Path file : List.of(input, orc)) {

@@ -17,10 +17,13 @@ final class PlanningSample {
 
     static Table read(Path path, long rows, SampleSpec requested, long maxBytes, int alignment,
                       CsvOptions csv) throws IOException {
+        return read(path, rows, requested, maxBytes, alignment, alignment, csv);
+    }
+    static Table read(Path path, long rows, SampleSpec requested, long maxBytes, int alignment, int minimumAlignment,
+                      CsvOptions csv) throws IOException {
         if (rows < 1) throw new IOException("planner requires a nonempty source");
         int count = (int) Math.min(rows, requested.maxRows());
-        if (64L + 16L * count > maxBytes) throw new IOException("planner sample exceeds payload budget");
-        int windows = Math.min(count, requested.windows());
+        int windows = Math.min(Math.min(count, requested.windows()), (int) Math.min(4096, Math.max(1, maxBytes / 64)));
         var effective = new SampleSpec(count, windows);
         List<SampleWindow> intervals = new ArrayList<>();
         long previousEnd = 0;
@@ -34,7 +37,60 @@ final class PlanningSample {
             previousEnd = start + take;
             destination += take;
         }
-        return readIntervals(path, rows, intervals, maxBytes, csv, false);
+        return readAdaptive(path, rows, intervals, maxBytes, csv, minimumAlignment);
+    }
+
+    private static final class SampleBudgetException extends IOException {
+        SampleBudgetException() { super("planner sample exceeds payload budget"); }
+    }
+
+    static Table readAdaptive(Path path, long rows, List<SampleWindow> requested, long maxBytes,
+                              CsvOptions csv, int alignment) throws IOException {
+        var intervals = requested;
+        while (true) {
+            try { return readIntervals(path, rows, intervals, maxBytes, csv, true); }
+            catch (SampleBudgetException overflow) {
+                long[] costs = intervalCosts(path, intervals, maxBytes, csv);
+                long total = 0;
+                for (long cost : costs) total = Math.addExact(total, cost);
+                // Leave room for column headers and local variation after moving a tail window.
+                double scale = Math.min(.9, .9 * maxBytes / Math.max(1, total));
+                var smaller = new ArrayList<SampleWindow>();
+                int destination = 0;
+                boolean reduced = false;
+                for (var window : intervals) {
+                    int tail = window.sourceRowStart() + window.rows() == rows ? (int) (rows % alignment) : 0;
+                    int count = (int) ((window.rows() - tail) * scale) / alignment * alignment + tail;
+                    if (count < Math.min(alignment, window.rows())) throw overflow;
+                    reduced |= count < window.rows();
+                    long from = tail > 0 || window.sourceRowStart() + window.rows() == rows
+                            ? rows - count : window.sourceRowStart();
+                    smaller.add(new SampleWindow(destination, count, from, -1, window.sourceUnit(), "byte-budget-" + window.kind()));
+                    destination += count;
+                }
+                if (!reduced) throw overflow;
+                intervals = List.copyOf(smaller);
+            }
+        }
+    }
+
+    private static long[] intervalCosts(Path path, List<SampleWindow> intervals, long budget, CsvOptions csv) throws IOException {
+        long[] costs = new long[intervals.size()], position = {0};
+        int[] next = {0};
+        scan(path, csv, budget, batch -> {
+            long start = position[0], end = start + batch.rowCount(); position[0] = end;
+            for (int i = next[0]; i < intervals.size(); i++) {
+                var window = intervals.get(i);
+                if (window.sourceRowStart() >= end) break;
+                long stop = window.sourceRowStart() + window.rows();
+                int from = (int) Math.max(0, window.sourceRowStart() - start), to = (int) Math.min(batch.rowCount(), stop - start);
+                if (to > from) for (var column : batch.columns()) {
+                    costs[i] = Math.addExact(costs[i], column.slice(from, to).payloadBytes());
+                }
+                if (stop <= end) next[0] = i + 1;
+            }
+        });
+        return costs;
     }
 
     static Table readIntervals(Path path, long rows, List<SampleWindow> intervals, long maxBytes, CsvOptions csv, boolean bounded) throws IOException {
@@ -54,7 +110,7 @@ final class PlanningSample {
                     var piece = PlanningInput.slice(batch, from, to - from);
                     long added = pieces.isEmpty() ? 64L * piece.columns().size() : 0;
                     for (var column : piece.columns()) added = Math.addExact(added, column.payloadBytes());
-                    if (added > maxBytes - payload[0]) throw new IOException("planner sample exceeds payload budget");
+                    if (added > maxBytes - payload[0]) throw new SampleBudgetException();
                     payload[0] += added;
                     pieces.add(piece);
                 }

@@ -64,7 +64,8 @@ public final class PlanIO {
                     require(plan.outputForecast().groupWeights().stream().mapToDouble(Double::doubleValue).sum() == plan.source().rows() / plan.selected().layout().rowGroupRows(), "forecast weights do not cover output groups");
                 }
             }
-            require(plan.schemaVersion() == ParquetPlan.VERSION && ParquetPlan.MODEL.equals(plan.modelVersion()), "invalid plan version");
+            require(plan.schemaVersion() == ParquetPlan.VERSION && (ParquetPlan.MODEL.equals(plan.modelVersion())
+                    || "row-group-probes-v2".equals(plan.modelVersion())), "invalid plan version");
             require(plan.source().rows() > 0 && plan.source().bytes() > 0 && plan.source().sha256().matches("[0-9a-f]{64}"), "invalid source");
             java.util.Objects.requireNonNull(plan.source().path());
             var names = new HashSet<String>();

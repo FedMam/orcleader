@@ -1,0 +1,1200 @@
+{
+  "schemaVersion": 1,
+  "assessedAt": "2026-12-28",
+  "modelVersions": [
+    "row-group-probes-v3",
+    "orc-stripe-probes-v3"
+  ],
+  "environment": {
+    "os": "macOS arm64",
+    "java": "OpenJDK 27",
+    "compileRelease": 17,
+    "python": "3.9",
+    "numpy": "2.0.2",
+    "pyarrow": "21.0.0"
+  },
+  "provenance": {
+    "report": "orcleader-datasets/large/results/accuracy-v3-final-durable/report.json",
+    "reportSha256": "f9be763725da8d9794eba4138f9b3182bfc51dbaef03ac0f793992072a6469fd",
+    "baselineReportSha256": "986096dc244479c756f1eadd5c6f136fa2c0c238652d3b4585b2c05ad8bc7609",
+    "sourceSha256": "303c1a73abb202a93add55fc8f762019061ce5323c3f20f3d07f1e30cef2458a",
+    "jarSha256": "5a2aef502639edb5c7cf50039213aac81530efa15345b262c6f868ad745caeb2"
+  },
+  "protocol": {
+    "heap_mib": 768,
+    "rss_limit_mib": 1536,
+    "phase_timeout_seconds": 900,
+    "max_candidates": 128,
+    "search_millis": 60000,
+    "prediction_reference_limit": 0.2,
+    "oracle": "No large-table exhaustive oracle; regret is unavailable",
+    "note": "Scale exploration, not a population confidence statement or a new frozen holdout gate"
+  },
+  "originals": {
+    "files": 124,
+    "bytes": 21206715072,
+    "check": "full byte SHA-256, Arrow/native footer, product sample of 4096 rows and three columns"
+  },
+  "prepared": {
+    "files": 16,
+    "logicalDatasets": 8,
+    "bytes": 1931798723
+  },
+  "formats": {
+    "parquet": {
+      "attempted": 10,
+      "passed": 10,
+      "failed": 0,
+      "prediction_median": 0.010512643123922744,
+      "prediction_max": 0.13000805553625183,
+      "within_prediction_reference": 10
+    },
+    "orc": {
+      "attempted": 10,
+      "passed": 10,
+      "failed": 0,
+      "prediction_median": 0.010672488564225088,
+      "prediction_max": 0.03898964861360936,
+      "within_prediction_reference": 10
+    }
+  },
+  "cases": [
+    {
+      "id": "clickbench-early-parquet-to-parquet",
+      "dataset": "clickbench-early",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 73615520,
+      "inputSha256": "7834d1526c1e18d95eb891287b60cc77d8f1545e29c5bdfc8f6dceee19a11e1b",
+      "predictedBytes": 59206158,
+      "actualBytes": 62731159,
+      "predictionRelativeError": 0.05619218672494159,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 26.770958,
+          "peak_rss_bytes": 705462272,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 6.326274916999999,
+          "peak_rss_bytes": 538525696,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 5.338016166999999,
+          "peak_rss_bytes": 530022400,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 107723818,
+        "predictionRelativeError": 0.1414075390458218,
+        "phases": {
+          "plan": {
+            "seconds": 13.71960175,
+            "peak_rss_bytes": 555220992,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 11.308419083,
+            "peak_rss_bytes": 695664640,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 9.349764417,
+            "peak_rss_bytes": 696205312,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "clickbench-early-parquet-to-orc",
+      "dataset": "clickbench-early",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 73615520,
+      "inputSha256": "7834d1526c1e18d95eb891287b60cc77d8f1545e29c5bdfc8f6dceee19a11e1b",
+      "predictedBytes": 68956311,
+      "actualBytes": 67213374,
+      "predictionRelativeError": 0.02593140168800334,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 43.311254292,
+          "peak_rss_bytes": 570376192,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 5.061633290999993,
+          "peak_rss_bytes": 505741312,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.289827875,
+          "peak_rss_bytes": 511180800,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 78817313,
+        "predictionRelativeError": 0.16525532911785512,
+        "phases": {
+          "plan": {
+            "seconds": 9.459663458000001,
+            "peak_rss_bytes": 530038784,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 5.480077916999996,
+            "peak_rss_bytes": 521551872,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 5.1507084590000005,
+            "peak_rss_bytes": 534069248,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "clickbench-late-parquet-to-parquet",
+      "dataset": "clickbench-late",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 1997497,
+      "inputBytes": 47681713,
+      "inputSha256": "9a0f441cf1c373c31ba816b0de74a2f2a1c86b27435863e253352d79fc1f7ff2",
+      "predictedBytes": 35115959,
+      "actualBytes": 40363545,
+      "predictionRelativeError": 0.13000805553625183,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 38.230583792000004,
+          "peak_rss_bytes": 718422016,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 5.888788667,
+          "peak_rss_bytes": 531136512,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 5.162685084000003,
+          "peak_rss_bytes": 514408448,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 62832916,
+        "predictionRelativeError": 0.40146804582489853,
+        "phases": {
+          "plan": {
+            "seconds": 12.931028499999996,
+            "peak_rss_bytes": 514949120,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 7.250046249999997,
+            "peak_rss_bytes": 510476288,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 6.3127397499999915,
+            "peak_rss_bytes": 520306688,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "clickbench-late-parquet-to-orc",
+      "dataset": "clickbench-late",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 1997497,
+      "inputBytes": 47681713,
+      "inputSha256": "9a0f441cf1c373c31ba816b0de74a2f2a1c86b27435863e253352d79fc1f7ff2",
+      "predictedBytes": 45358568,
+      "actualBytes": 45975222,
+      "predictionRelativeError": 0.013412746544214621,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 42.325159625000026,
+          "peak_rss_bytes": 647692288,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.846093666999991,
+          "peak_rss_bytes": 505577472,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.230289083000002,
+          "peak_rss_bytes": 508510208,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 55404415,
+        "predictionRelativeError": 0.3129725492093004,
+        "phases": {
+          "plan": {
+            "seconds": 8.898360083,
+            "peak_rss_bytes": 477806592,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 5.162776667000003,
+            "peak_rss_bytes": 526778368,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.526828375000008,
+            "peak_rss_bytes": 507445248,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "yellow-march-parquet-to-parquet",
+      "dataset": "yellow-march",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 26778121,
+      "inputSha256": "d933f534bf23ed32ea069d7c2461ac1296999aa4c5251beac19b98a2f8609ef0",
+      "predictedBytes": 21593554,
+      "actualBytes": 21731501,
+      "predictionRelativeError": 0.006347789782215228,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 21.917825875000005,
+          "peak_rss_bytes": 691961856,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.676699749999983,
+          "peak_rss_bytes": 501874688,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.198747875000009,
+          "peak_rss_bytes": 506593280,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 27709028,
+        "predictionRelativeError": 0.0026475847510782405,
+        "phases": {
+          "plan": {
+            "seconds": 11.743030958000006,
+            "peak_rss_bytes": 480804864,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.5501307079999975,
+            "peak_rss_bytes": 511918080,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 5.894539542000018,
+            "peak_rss_bytes": 511066112,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "yellow-march-parquet-to-orc",
+      "dataset": "yellow-march",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 26778121,
+      "inputSha256": "d933f534bf23ed32ea069d7c2461ac1296999aa4c5251beac19b98a2f8609ef0",
+      "predictedBytes": 18824645,
+      "actualBytes": 18918957,
+      "predictionRelativeError": 0.004985052822943675,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 13.907526125000004,
+          "peak_rss_bytes": 585039872,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.09113291700001,
+          "peak_rss_bytes": 550043648,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.8566907920000233,
+          "peak_rss_bytes": 539656192,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 20981988,
+        "predictionRelativeError": 0.004082739919591985,
+        "phases": {
+          "plan": {
+            "seconds": 8.72734833299998,
+            "peak_rss_bytes": 484753408,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 4.633977375000001,
+            "peak_rss_bytes": 505790464,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.309875207999994,
+            "peak_rss_bytes": 511541248,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "yellow-august-parquet-to-parquet",
+      "dataset": "yellow-august",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 27198972,
+      "inputSha256": "2d143b6c628c4d6dfa0dc94d5294ec91ba8840ae583b3354bb2792c2807986ec",
+      "predictedBytes": 21957403,
+      "actualBytes": 22129280,
+      "predictionRelativeError": 0.007766949489545073,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 22.301162000000033,
+          "peak_rss_bytes": 688570368,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.936630624999964,
+          "peak_rss_bytes": 505102336,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.593761874999984,
+          "peak_rss_bytes": 515719168,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 28116020,
+        "predictionRelativeError": 0.01686259292744848,
+        "phases": {
+          "plan": {
+            "seconds": 11.79592416700001,
+            "peak_rss_bytes": 501186560,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.561626042,
+            "peak_rss_bytes": 536166400,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 5.990925250000004,
+            "peak_rss_bytes": 515473408,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "yellow-august-parquet-to-orc",
+      "dataset": "yellow-august",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 27198972,
+      "inputSha256": "2d143b6c628c4d6dfa0dc94d5294ec91ba8840ae583b3354bb2792c2807986ec",
+      "predictedBytes": 19189490,
+      "actualBytes": 19184314,
+      "predictionRelativeError": 0.000269803757382203,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 14.469692415999987,
+          "peak_rss_bytes": 561233920,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.127281584000002,
+          "peak_rss_bytes": 530022400,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.797618458000045,
+          "peak_rss_bytes": 537788416,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 21187827,
+        "predictionRelativeError": 0.005607559472710439,
+        "phases": {
+          "plan": {
+            "seconds": 8.828308666999988,
+            "peak_rss_bytes": 477380608,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 4.686841166000022,
+            "peak_rss_bytes": 501252096,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.378856625000026,
+            "peak_rss_bytes": 516997120,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-january-parquet-to-parquet",
+      "dataset": "hvfhv-january",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 30526574,
+      "inputSha256": "208bfda37149d081bae11c8b7271e6d25c2f91a08fb1aab9cb25912a6dcaf202",
+      "predictedBytes": 23246595,
+      "actualBytes": 23117482,
+      "predictionRelativeError": 0.005585080589659375,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 22.807479124999986,
+          "peak_rss_bytes": 713719808,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.957270209000001,
+          "peak_rss_bytes": 512524288,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.557343582999977,
+          "peak_rss_bytes": 503103488,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 34536368,
+        "predictionRelativeError": 0.006819593768516713,
+        "phases": {
+          "plan": {
+            "seconds": 12.515800208000002,
+            "peak_rss_bytes": 516112384,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.99478316699998,
+            "peak_rss_bytes": 509001728,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 6.28030479200001,
+            "peak_rss_bytes": 517439488,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-january-parquet-to-orc",
+      "dataset": "hvfhv-january",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 30526574,
+      "inputSha256": "208bfda37149d081bae11c8b7271e6d25c2f91a08fb1aab9cb25912a6dcaf202",
+      "predictedBytes": 19734122,
+      "actualBytes": 20339423,
+      "predictionRelativeError": 0.029759988766642986,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 14.831061665999982,
+          "peak_rss_bytes": 715472896,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.274156083000037,
+          "peak_rss_bytes": 516653056,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.001517500000034,
+          "peak_rss_bytes": 499367936,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 23260769,
+        "predictionRelativeError": 0.003147488374094597,
+        "phases": {
+          "plan": {
+            "seconds": 8.760701667000006,
+            "peak_rss_bytes": 495042560,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 4.914057916000019,
+            "peak_rss_bytes": 513802240,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.551109457999985,
+            "peak_rss_bytes": 521502720,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-july-parquet-to-parquet",
+      "dataset": "hvfhv-july",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 30791672,
+      "inputSha256": "fc3200b5fd15d7d1f6c85c74d8583924f86afc1381fcfd185554be20bb96631d",
+      "predictedBytes": 23320348,
+      "actualBytes": 23077742,
+      "predictionRelativeError": 0.010512553611180852,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 23.76138262500001,
+          "peak_rss_bytes": 711376896,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 5.401180457999999,
+          "peak_rss_bytes": 516472832,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.887507667000023,
+          "peak_rss_bytes": 526073856,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 35047402,
+        "predictionRelativeError": 0.0060728609783972,
+        "phases": {
+          "plan": {
+            "seconds": 12.180809832999984,
+            "peak_rss_bytes": 521748480,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.956882833999998,
+            "peak_rss_bytes": 594427904,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 6.060886165999989,
+            "peak_rss_bytes": 621658112,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-july-parquet-to-orc",
+      "dataset": "hvfhv-july",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 30791672,
+      "inputSha256": "fc3200b5fd15d7d1f6c85c74d8583924f86afc1381fcfd185554be20bb96631d",
+      "predictedBytes": 20211480,
+      "actualBytes": 20373084,
+      "predictionRelativeError": 0.007932230584235552,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 14.596654875000013,
+          "peak_rss_bytes": 689176576,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.437188542000001,
+          "peak_rss_bytes": 532365312,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.0184778750000305,
+          "peak_rss_bytes": 516734976,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 23276702,
+        "predictionRelativeError": 0.002553368600070577,
+        "phases": {
+          "plan": {
+            "seconds": 8.851800249999997,
+            "peak_rss_bytes": 478085120,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 4.90595641699997,
+            "peak_rss_bytes": 521240576,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.432099417000018,
+            "peak_rss_bytes": 530546688,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-july-orc-to-parquet",
+      "dataset": "hvfhv-july",
+      "inputFormat": "orc",
+      "outputFormat": "parquet",
+      "rows": 2000000,
+      "inputBytes": 21417403,
+      "inputSha256": "aff550b7f09e2143cf044b3dd86f9853f4fbdb246dad1ba7c44fd2b23f86e9d1",
+      "predictedBytes": 23319955,
+      "actualBytes": 23077349,
+      "predictionRelativeError": 0.010512732636664636,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 16.576573084000017,
+          "peak_rss_bytes": 616497152,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.926765957999976,
+          "peak_rss_bytes": 482279424,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.0713112920000185,
+          "peak_rss_bytes": 472236032,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 35047009,
+        "predictionRelativeError": 0.006072929076486955,
+        "phases": {
+          "plan": {
+            "seconds": 8.519158791999985,
+            "peak_rss_bytes": 507674624,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.255702750000012,
+            "peak_rss_bytes": 538132480,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 5.860376791999954,
+            "peak_rss_bytes": 532889600,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "hvfhv-july-orc-to-orc",
+      "dataset": "hvfhv-july",
+      "inputFormat": "orc",
+      "outputFormat": "orc",
+      "rows": 2000000,
+      "inputBytes": 21417403,
+      "inputSha256": "aff550b7f09e2143cf044b3dd86f9853f4fbdb246dad1ba7c44fd2b23f86e9d1",
+      "predictedBytes": 20211133,
+      "actualBytes": 20372717,
+      "predictionRelativeError": 0.00793139177263396,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 11.253073416999996,
+          "peak_rss_bytes": 620052480,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 3.738902541000016,
+          "peak_rss_bytes": 467124224,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.3508233750000045,
+          "peak_rss_bytes": 457474048,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 23276275,
+        "predictionRelativeError": 0.0025269507255778687,
+        "phases": {
+          "plan": {
+            "seconds": 7.609558042000003,
+            "peak_rss_bytes": 434094080,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 4.523983000000044,
+            "peak_rss_bytes": 472563712,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 3.855926457999999,
+            "peak_rss_bytes": 274104320,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "entropy-1k-parquet-to-parquet",
+      "dataset": "entropy-1k",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 600000,
+      "inputBytes": 620135327,
+      "inputSha256": "facf28a9c06f0b0391c00da50059155a6902fcfe0b10b76b8d6dfc4a7456ed75",
+      "predictedBytes": 615920426,
+      "actualBytes": 615920657,
+      "predictionRelativeError": 3.7504830756147216e-07,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 10.117049624999993,
+          "peak_rss_bytes": 1049624576,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 4.655917999999986,
+          "peak_rss_bytes": 557219840,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.565997332999984,
+          "peak_rss_bytes": 500170752,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 615920657,
+        "predictionRelativeError": 9.790222054526741e-07,
+        "phases": {
+          "plan": {
+            "seconds": 8.751298707999979,
+            "peak_rss_bytes": 1041350656,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 5.454180375000021,
+            "peak_rss_bytes": 548962304,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 5.161052208000001,
+            "peak_rss_bytes": 475447296,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "entropy-1k-parquet-to-orc",
+      "dataset": "entropy-1k",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 600000,
+      "inputBytes": 620135327,
+      "inputSha256": "facf28a9c06f0b0391c00da50059155a6902fcfe0b10b76b8d6dfc4a7456ed75",
+      "predictedBytes": 614473096,
+      "actualBytes": 614466692,
+      "predictionRelativeError": 1.042204578926143e-05,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 13.144958541999927,
+          "peak_rss_bytes": 1058652160,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 3.513822291999986,
+          "peak_rss_bytes": 762281984,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.820539083999961,
+          "peak_rss_bytes": 581107712,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "failed",
+        "actualBytes": null,
+        "predictionRelativeError": null,
+        "phases": {}
+      }
+    },
+    {
+      "id": "heterogeneous-512-parquet-to-parquet",
+      "dataset": "heterogeneous-512",
+      "inputFormat": "parquet",
+      "outputFormat": "parquet",
+      "rows": 1000000,
+      "inputBytes": 132486577,
+      "inputSha256": "e85c0245fd259048934ef8b60e3ff635713c6e5f6c9e51648aea29295cee6aa7",
+      "predictedBytes": 125997006,
+      "actualBytes": 131018816,
+      "predictionRelativeError": 0.03832892216031016,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 13.085423917000071,
+          "peak_rss_bytes": 1069383680,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 5.281116916000087,
+          "peak_rss_bytes": 496762880,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 4.605960750000008,
+          "peak_rss_bytes": 531136512,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 131018816,
+        "predictionRelativeError": 0.03833363140756821,
+        "phases": {
+          "plan": {
+            "seconds": 7.642992582999966,
+            "peak_rss_bytes": 590495744,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 6.2535857910000345,
+            "peak_rss_bytes": 501792768,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 4.982822333999991,
+            "peak_rss_bytes": 527368192,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "heterogeneous-512-parquet-to-orc",
+      "dataset": "heterogeneous-512",
+      "inputFormat": "parquet",
+      "outputFormat": "orc",
+      "rows": 1000000,
+      "inputBytes": 132486577,
+      "inputSha256": "e85c0245fd259048934ef8b60e3ff635713c6e5f6c9e51648aea29295cee6aa7",
+      "predictedBytes": 123284271,
+      "actualBytes": 128286101,
+      "predictionRelativeError": 0.03898964861360936,
+      "status": "passed",
+      "normalized": false,
+      "phases": {
+        "plan": {
+          "seconds": 11.540896750000002,
+          "peak_rss_bytes": 867598336,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 3.3200376250000545,
+          "peak_rss_bytes": 537837568,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.1624648340000476,
+          "peak_rss_bytes": 468582400,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "passed",
+        "actualBytes": 128587605,
+        "predictionRelativeError": 0.038856412326833525,
+        "phases": {
+          "plan": {
+            "seconds": 8.678808250000031,
+            "peak_rss_bytes": 566116352,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "convert": {
+            "seconds": 3.433651166000004,
+            "peak_rss_bytes": 395264000,
+            "exit_code": 0,
+            "timed_out": false
+          },
+          "verify": {
+            "seconds": 3.35487466699999,
+            "peak_rss_bytes": 506068992,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "heterogeneous-512-orc-to-parquet",
+      "dataset": "heterogeneous-512",
+      "inputFormat": "orc",
+      "outputFormat": "parquet",
+      "rows": 1000000,
+      "inputBytes": 128085030,
+      "inputSha256": "1968c936bcf0d2ed08709220a269bc9ad4a94eaf26effbf7cf545a4f9c72c887",
+      "predictedBytes": 125997012,
+      "actualBytes": 131018822,
+      "predictionRelativeError": 0.038328920405039206,
+      "status": "passed",
+      "normalized": true,
+      "phases": {
+        "plan": {
+          "seconds": 19.036567290999983,
+          "peak_rss_bytes": 726122496,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 5.498651792000032,
+          "peak_rss_bytes": 544145408,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 5.080866459000049,
+          "peak_rss_bytes": 524337152,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "failed",
+        "actualBytes": null,
+        "predictionRelativeError": null,
+        "phases": {
+          "plan": {
+            "seconds": 4.4750459169999885,
+            "peak_rss_bytes": 625934336,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    },
+    {
+      "id": "heterogeneous-512-orc-to-orc",
+      "dataset": "heterogeneous-512",
+      "inputFormat": "orc",
+      "outputFormat": "orc",
+      "rows": 1000000,
+      "inputBytes": 128085030,
+      "inputSha256": "1968c936bcf0d2ed08709220a269bc9ad4a94eaf26effbf7cf545a4f9c72c887",
+      "predictedBytes": 123284443,
+      "actualBytes": 128286004,
+      "predictionRelativeError": 0.03898758121735556,
+      "status": "passed",
+      "normalized": true,
+      "phases": {
+        "plan": {
+          "seconds": 10.891932750000024,
+          "peak_rss_bytes": 533692416,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "convert": {
+          "seconds": 3.2361232080000946,
+          "peak_rss_bytes": 468041728,
+          "exit_code": 0,
+          "timed_out": false
+        },
+        "verify": {
+          "seconds": 3.085885875000031,
+          "peak_rss_bytes": 434323456,
+          "exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "baseline": {
+        "status": "failed",
+        "actualBytes": null,
+        "predictionRelativeError": null,
+        "phases": {
+          "plan": {
+            "seconds": 7.485859333999997,
+            "peak_rss_bytes": 573980672,
+            "exit_code": 0,
+            "timed_out": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ public record ParquetPlan(int schemaVersion, String modelVersion, Source source,
                 selectedLayoutId, oracleComparison, null);
     }
     public static final int VERSION = 1;
-    public static final String MODEL = "row-group-probes-v2";
+    public static final String MODEL = "row-group-probes-v3";
     public ParquetPlan {
         schema = List.copyOf(schema); versions = Map.copyOf(versions);
         fullScan = List.copyOf(fullScan); layouts = List.copyOf(layouts);
@@ -69,5 +69,18 @@ public record ParquetPlan(int schemaVersion, String modelVersion, Source source,
 
     public LayoutResult selected() {
         return layouts.stream().filter(l -> l.id().equals(selectedLayoutId)).findFirst().orElseThrow();
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty(value = "applicability", access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public PlanApplicability applicability() {
+        return PlanApplicability.of(outputForecast == null ? null : outputForecast.available(),
+                outputForecast == null || outputForecast.available() ? List.of() : outputForecast.warnings());
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty(value = "sourceComparison", access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public SourceComparison sourceComparison() {
+        return SourceComparison.of(source, "parquet", outputForecast != null && outputForecast.available() ? outputForecast.totalBytes() : selected().predicted().totalBytes(),
+                outputForecast == null || !outputForecast.available() || outputForecast.checks().isEmpty() && !sampling.completeInput() && !outputForecast.completeInputMeasured()
+                        || outputForecast.checks().stream().anyMatch(c -> c.relativeError() > .20));
     }
 }

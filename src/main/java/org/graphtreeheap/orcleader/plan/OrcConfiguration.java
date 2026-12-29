@@ -25,13 +25,18 @@ public record OrcConfiguration(CompressionKind codec, OrcFile.EncodingStrategy e
     }
     public static List<OrcConfiguration> defaults() {
         var choices = new ArrayList<OrcConfiguration>();
-        for (long stripe : new long[]{65536, 262144}) for (CompressionKind codec : List.of(CompressionKind.NONE, CompressionKind.ZSTD)) {
+        for (long stripe : new long[]{65536, 262144, 1048576, 8388608}) for (CompressionKind codec : List.of(CompressionKind.NONE, CompressionKind.ZSTD)) {
             for (double threshold : new double[]{0, .8}) for (int strategy = 0; strategy < 3; strategy++) {
                 choices.add(new OrcConfiguration(codec, strategy == 0 ? OrcFile.EncodingStrategy.SPEED : OrcFile.EncodingStrategy.COMPRESSION,
                         strategy == 2 ? OrcFile.CompressionStrategy.COMPRESSION : OrcFile.CompressionStrategy.SPEED,
-                        threshold, stripe, stripe == 65536 ? 4096 : 16384, 1000));
+                        threshold, stripe, stripe == 65536 ? 4096 : stripe == 262144 ? 16384 : 262144, 1000));
             }
         }
-        return List.copyOf(choices);
+        var prioritized = new java.util.LinkedHashSet<OrcConfiguration>();
+        prioritized.add(choices.get(0));
+        choices.stream().filter(c -> c.codec() == CompressionKind.ZSTD && c.encodingStrategy() == OrcFile.EncodingStrategy.SPEED
+                && c.compressionStrategy() == OrcFile.CompressionStrategy.SPEED && c.dictionaryThreshold() == .8).forEach(prioritized::add);
+        prioritized.addAll(choices);
+        return List.copyOf(prioritized);
     }
 }

@@ -17,6 +17,7 @@ import java.util.*;
 record SourceDescription(MessageType fields, Map<String, String> metadata) {
     static SourceDescription inspect(Path input, ParquetPlan.Source source, List<ParquetPlan.Field> plannedFields, ConversionOptions options) throws IOException {
         var description = FlatSourceSchema.inspect(input);
+        InputAdmission.check(input, options.maxDecodeGroupBytes());
         if (!description.rawSchema().equals(source.rawSchema()) || (description.rows() >= 0 && description.rows() != source.rows())) {
             throw new IOException("source schema/row count differs from the plan");
         }
@@ -50,17 +51,6 @@ record SourceDescription(MessageType fields, Map<String, String> metadata) {
                 if (reader.getColumnEncryptionKeys().length > 0) throw new IOException("encrypted ORC conversion is not supported");
                 if (!schema.getAttributeNames().isEmpty() || schema.getChildren().stream().anyMatch(f -> !f.getAttributeNames().isEmpty())) {
                     throw new IOException("ORC type attributes require an explicit semantic mapping");
-                }
-                for (var stripe : reader.getStripes()) if (stripe.getLength() > options.maxDecodeGroupBytes()) throw new IOException("ORC stripe exceeds decode byte limit");
-                for (var stripeStats : reader.getStripeStatistics()) {
-                    long variableBytes = 0;
-                    for (var field : schema.getChildren()) {
-                        if (field.getCategory() == TypeDescription.Category.STRING || field.getCategory() == TypeDescription.Category.BINARY) {
-                            long bytes = variableBytes(stripeStats.getColumn(field.getId()), field.getCategory());
-                            if (bytes < 0 || bytes > options.maxDecodeGroupBytes() - variableBytes) throw new IOException("ORC variable-length stripe data exceeds decode limit or lacks size statistics");
-                            variableBytes += bytes;
-                        }
-                    }
                 }
                 for (int i = 0; i < schema.getChildren().size(); i++) {
                     var field = schema.getChildren().get(i); String fieldName = schema.getFieldNames().get(i);

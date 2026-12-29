@@ -63,10 +63,8 @@ public final class ParquetConversion {
         if (name.endsWith(".parquet")) FileInspection.footerSize(input);
         var schema = ConversionSchema.admit(input, plan, options);
         if (plan.outputForecast() != null && plan.outputForecast().available() && !schema.parquet().toString().equals(plan.outputForecast().outputSchema())) throw new IOException("conversion schema differs from output forecast; rebuild the plan with --csv-schema");
-        var layout = plan.selected().layout(); long groups = (plan.source().rows() - 1) / layout.rowGroupRows() + 1;
-        long minimumGroupBytes = 64L * plan.schema().size() + Math.min(plan.source().rows(), layout.rowGroupRows()) * 16L * plan.schema().size();
-        if (groups > options.maxColumnChunks() / plan.schema().size()) throw new IOException("output exceeds --max-column-chunks; footer cardinality limit");
-        if (minimumGroupBytes > options.maxGroupBytes() || layout.pageBytes() > options.maxGroupBytes() || layout.dictionaryBytes() > options.maxGroupBytes()) throw new IOException("planned row group cannot fit --max-group-bytes");
+        var layout = plan.selected().layout();
+        OutputLimits.parquet(plan, options);
         var choices = plan.selected().columns().stream().map(ParquetPlan.ColumnPlan::selected).toList();
         checkVersions(plan, name, choices);
         RowGroupStream.capabilities(choices, layout);

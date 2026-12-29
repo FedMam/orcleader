@@ -22,7 +22,7 @@ public final class OrcPlanIO {
     private static void require(boolean value, String message) { if (!value) throw new IllegalArgumentException(message); }
     static void validate(OrcPlan p) throws IOException {
         try {
-            require(p.schemaVersion() == 1 && "orc".equals(p.format()) && (OrcPlan.MODEL.equals(p.modelVersion()) || "orc-window-probes-v1".equals(p.modelVersion())), "invalid ORC plan version");
+            require(p.schemaVersion() == 1 && "orc".equals(p.format()) && (OrcPlan.MODEL.equals(p.modelVersion()) || "orc-stripe-probes-v2".equals(p.modelVersion()) || "orc-window-probes-v1".equals(p.modelVersion())), "invalid ORC plan version");
             require(p.source().rows() > 0 && p.source().bytes() > 0 && p.source().sha256().matches("[0-9a-f]{64}"), "invalid source");
             Path.of(p.source().path()); Objects.requireNonNull(p.source().rawSchema());
             var names = new HashSet<String>();
@@ -44,8 +44,10 @@ public final class OrcPlanIO {
                         && f.nulls() <= f.rows() && f.distinct() >= 0 && (!f.exact() || f.distinct() <= f.rows() - f.nulls())
                         && "full-source".equals(f.scope()), "invalid full-scan evidence");
             }
-            if (OrcPlan.MODEL.equals(p.modelVersion())) {
+            if (!"orc-window-probes-v1".equals(p.modelVersion())) {
                 require(p.evidence() != null && p.evidence().scope() != null && p.evidence().outputSchema() != null, "missing output evidence");
+                if (OrcPlan.MODEL.equals(p.modelVersion())) require(p.evidence().maxRowBytes() > 0, "missing maximum row payload");
+                for (var check : p.evidence().checks()) check.validate(p.source().rows());
                 long end = 0;
                 for (var region : p.evidence().regions()) { require(region.start() == end && region.rows() > 0, "invalid strata"); end = Math.addExact(end, region.rows()); }
                 require(end == p.source().rows(), "strata do not cover the source");
@@ -64,7 +66,7 @@ public final class OrcPlanIO {
                     require(estimate.dataBytes() >= 0 && estimate.indexBytes() >= 0 && estimate.stripeFooterBytes() >= 0
                             && estimate.tailBytes() > 0 && estimate.framingBytes() == 3 && estimate.stripes() > 0
                             && estimate.totalBytes() == t.predictedBytes(), "invalid byte accounting");
-                    if (OrcPlan.MODEL.equals(p.modelVersion())) validateProbes(p, t);
+                    if (!"orc-window-probes-v1".equals(p.modelVersion())) validateProbes(p, t);
                     if (s.completeInput()) require(t.predictedBytes() == t.probeBytes(), "full-input prediction mismatch");
                 } else { require("unavailable".equals(t.status()) && t.reason() != null && !t.reason().isEmpty()
                         && t.predictedBytes() == 0 && t.probeBytes() == 0 && t.probeRows() == 0 && t.probeStripes() == 0
@@ -74,8 +76,12 @@ public final class OrcPlanIO {
             require(p.searchComplete() == (all && measured.size() == p.candidateSpace().size()), "false search completion");
             require("ok".equals(p.trials().get(0).status()), "mandatory baseline is unavailable");
             require("ok".equals(p.selected().status()), "selected unavailable candidate");
-            long minimum = p.trials().stream().filter(t -> "ok".equals(t.status())).mapToLong(OrcPlan.Trial::predictedBytes).min().orElseThrow();
-            require(p.selected().predictedBytes() == minimum, "selected candidate is not the measured minimum");
+            if (OrcPlan.MODEL.equals(p.modelVersion())) {
+                require(p.selectedTrial() == OrcCandidateRanking.select(p.trials(), p.evidence().regions(), p.sampling().completeInput()), "selected candidate violates conservative growth ranking");
+            } else {
+                long minimum = p.trials().stream().filter(t -> "ok".equals(t.status())).mapToLong(OrcPlan.Trial::predictedBytes).min().orElseThrow();
+                require(p.selected().predictedBytes() == minimum, "selected candidate is not the measured minimum");
+            }
         } catch (RuntimeException e) { throw new IOException("invalid ORC plan: " + e.getMessage(), e); }
     }
     private static void validateProbes(OrcPlan plan, OrcPlan.Trial trial) throws IOException {
@@ -111,10 +117,13 @@ public final class OrcPlanIO {
                     && c.tailBytes() > 0 && Double.isFinite(c.tailBytesPerStripe()) && c.tailBytesPerStripe() >= 0, "invalid calibration components");
         }
         require(measuredRows == trial.probeRows() && measuredBytes == trial.probeBytes() && measuredStripes == trial.probeStripes(), "probe totals mismatch");
-        if (!plan.sampling().completeInput()) require(OrcStripeModel.estimate(trial.probes(), regions, plan.source().rows()).equals(trial.estimate()), "forecast differs from stripe evidence");
+        if (!plan.sampling().completeInput()) require(OrcStripeModel.estimate(trial.probes(), regions, plan.source().rows(), plan.stripeRowCap()).equals(trial.estimate()), "forecast differs from stripe evidence");
     }
     public static String explain(OrcPlan p) {
         return "ORC: one file-wide configuration\n" + p.selected().configuration().label() + "\n"
+                + "applicability: " + p.applicability().status() + "\n"
+                + "compressed source comparison: " + p.sourceComparison() + "\n"
+                + "independent checks: " + (p.evidence() == null ? 0 : p.evidence().checks().size()) + "; not a confidence interval\n"
                 + "predicted full file: " + p.selected().predictedBytes() + " bytes; probe rows: " + p.sampling().sampledRows()
                 + "/" + p.source().rows() + "; scope: " + (p.sampling().completeInput() ? "full-input" : "separate contiguous source windows") + "\n"
                 + "measured candidates: " + p.trials().size() + "/" + p.candidateSpace().size() + "; search complete: " + p.searchComplete() + "\n"

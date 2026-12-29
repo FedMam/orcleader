@@ -10,6 +10,7 @@ public record ParquetLayout(int rowGroupRows, int pageBytes, int dictionaryBytes
     public WriteLayout writerLayout() { return new WriteLayout(rowGroupRows, pageBytes, dictionaryBytes, 65536, 4096, 1000); }
     public String id() { return "rg" + rowGroupRows + "-p" + pageBytes + "-d" + dictionaryBytes; }
     public static List<ParquetLayout> defaults() {
-        return WriteLayout.defaults().stream().map(l -> new ParquetLayout(l.rowGroupRows(), l.pageBytes(), l.dictionaryBytes())).distinct().toList();
+        return List.of(new ParquetLayout(1024, 4096, 4096), new ParquetLayout(4096, 16384, 16384),
+                new ParquetLayout(16384, 262144, 1048576));
     }
 }

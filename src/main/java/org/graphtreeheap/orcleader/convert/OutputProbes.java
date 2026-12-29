@@ -31,14 +31,18 @@ public final class OutputProbes {
     }
     public static ParquetTarget parquet(Path input, ParquetPlan plan, Path csvSchema) throws IOException {
         var d = ConversionOptions.defaults();
+        OutputLimits.parquet(plan, d);
         var schema = ConversionSchema.admit(input, plan, new ConversionOptions(d.maxGroupBytes(), d.maxDecodeGroupBytes(), d.maxColumnChunks(), csvSchema));
         return new ParquetTarget(schema.parquet(), ParquetConversion.metadata(schema, PLAN_SHA, plan,
                 plan.selected().columns().stream().map(ParquetPlan.ColumnPlan::selected).toList()));
     }
-    public record OrcTarget(TypeDescription schema, Map<String, byte[]> metadata) { }
+    public record OrcTarget(TypeDescription schema, Map<String, byte[]> metadata, long stripeRowCap) {
+        public OrcTarget(TypeDescription schema, Map<String, byte[]> metadata) { this(schema, metadata, Long.MAX_VALUE); }
+    }
     public static OrcTarget orc(Path input, OrcPlan plan, OrcConfiguration choice, Path csvSchema) throws IOException {
         var d = ConversionOptions.defaults();
+        OutputLimits.orc(plan.schema().size(), choice, d);
         var schema = OrcConversionSchema.admit(input, plan, new ConversionOptions(d.maxGroupBytes(), d.maxDecodeGroupBytes(), d.maxColumnChunks(), csvSchema));
-        return new OrcTarget(schema.schema(), OrcConversion.metadata(schema, plan, PLAN_SHA, choice));
+        return new OrcTarget(schema.schema(), OrcConversion.metadata(schema, plan, PLAN_SHA, choice), plan.stripeRowCap());
     }
 }
